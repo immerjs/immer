@@ -52,7 +52,10 @@ export function processResult(result: any, scope: ImmerScope) {
 		result = finalize(scope, baseDraft)
 	}
 
-	maybeFreeze(scope, result, true)
+	if (shouldAutoFreeze(scope)) {
+		freezeDraftCopies(scope)
+		freeze(result, true)
+	}
 
 	revokeScope(scope)
 	if (scope.patches_) {
@@ -98,11 +101,69 @@ function finalize(rootScope: ImmerScope, value: any) {
 	return state.copy_
 }
 
-function maybeFreeze(scope: ImmerScope, value: any, deep = false) {
-	// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
-	if (!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_) {
-		freeze(value, deep)
+// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
+let shouldAutoFreeze = (scope: ImmerScope) =>
+	!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_
+
+// Freezes the copy of every modified draft once all finalization callbacks have run.
+// Drafts are visited children first, so a copy is shallow-frozen and only the
+// values written into it are deep-frozen. Values that came from a frozen base are
+// already frozen, so the walk never descends into unchanged subtrees.
+function freezeDraftCopies(scope: ImmerScope) {
+	const drafts = scope.drafts_
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		const {copy_} = state
+		if (!state.modified_ || !copy_ || isFrozen(copy_)) continue
+		if (!isFrozen(state.base_) || state.type_ === ArchType.Set) {
+			freeze(copy_, true)
+			continue
+		}
+		const {assigned_} = state
+		if (
+			state.type_ === ArchType.Array &&
+			(state as ProxyArrayState).allIndicesReassigned_
+		) {
+			// After a reordering array method, the assigned keys no longer match the values
+			if (hasAssignedIndex(assigned_!)) {
+				freeze(copy_, true)
+				continue
+			}
+		} else if (assigned_) {
+			assigned_.forEach((isAssigned, key) => {
+				if (isAssigned && isWalkedByFreeze(state, copy_, key))
+					freeze(get(copy_, key, state.type_), true)
+			})
+		}
+		freeze(copy_)
 	}
+}
+
+function hasAssignedIndex(assigned: Map<any, boolean>) {
+	for (const [key, isAssigned] of assigned) {
+		if (isAssigned && key !== "length") return true
+	}
+	return false
+}
+
+// Matches the keys that a deep `freeze` visits
+function isWalkedByFreeze(state: ImmerState, copy: any, key: any) {
+	switch (state.type_) {
+		case ArchType.Map:
+			return true
+		case ArchType.Array:
+			return isArrayIndex(key)
+		default:
+			return (
+				typeof key === "string" &&
+				Object.prototype.propertyIsEnumerable.call(copy, key)
+			)
+	}
+}
+
+function isArrayIndex(key: any) {
+	const index = +key
+	return index >>> 0 === index && "" + index === "" + key
 }
 
 function markStateFinalized(state: ImmerState) {
