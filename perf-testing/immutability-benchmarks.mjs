@@ -264,13 +264,7 @@ const allImmerProducers = {
 	limu: produceLimu
 }
 
-const defaultVersions = [
-	"immer10",
-	"immer11",
-	"immer10Perf",
-	"immer10PerfAM",
-	"mutative"
-]
+const defaultVersions = ["immer11", "immer10Perf", "immer10PerfAM", "mutative"]
 
 const selectedVersions = process.env.BENCH_VERSIONS
 	? process.env.BENCH_VERSIONS.split(",").map(v => v.trim())

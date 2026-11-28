@@ -44,7 +44,7 @@ yarn profile
 Environment variables:
 
 - `BENCH_FILTER`: regex matched against scenario names, e.g. `BENCH_FILTER='^10k-' yarn benchmark`
-- `BENCH_VERSIONS`: comma-separated versions to run, e.g. `BENCH_VERSIONS=immer10Perf,immer10PerfAM,mutative`. Default: `immer10,immer11,immer10Perf,immer10PerfAM,mutative` (plus `vanilla`, which always runs as the baseline)
+- `BENCH_VERSIONS`: comma-separated versions to run, e.g. `BENCH_VERSIONS=immer10Perf,immer10PerfAM,mutative`. Default: `immer11,immer10Perf,immer10PerfAM,mutative` (plus `vanilla`, which always runs as the baseline). Other selectable versions: `immer5`–`immer10` (npm releases), `immer11AM`, `mutativeCompat`, `structura`, `limu`
 - `BENCH_JSON`: write raw results (avg, p50, p99, min, max, sample count) to this file
 
 ### How scenarios are measured
