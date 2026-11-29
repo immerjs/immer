@@ -104,9 +104,10 @@ export function each(obj: any, iter: any, strict: boolean = true) {
 		// If strict, we do a full iteration including symbols and non-enumerable properties
 		// Otherwise, we only iterate enumerable string properties for performance
 		const keys = strict ? Reflect.ownKeys(obj) : O.keys(obj)
-		keys.forEach(key => {
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i]
 			iter(key, obj[key], obj)
-		})
+		}
 	} else {
 		obj.forEach((entry: any, index: any) => iter(index, entry, obj))
 	}
@@ -275,17 +276,17 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 		})
 	}
 	O.freeze(obj)
-	if (deep)
-		// See #590, don't recurse into non-enumerable / Symbol properties when freezing
-		// So use Object.values (only string-like, enumerables) instead of each()
-		each(
-			obj,
-			(_key, value) => {
-				freeze(value, true)
-			},
-			false
-		)
+	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
+	if (deep) each(obj, freezeChild, false)
 	return obj
+}
+
+function freezeChild(_key: unknown, value: any) {
+	if (
+		value !== null &&
+		(typeof value === "object" || typeof value === "function")
+	)
+		freeze(value, true)
 }
 
 function dontMutateFrozenCollections() {
