@@ -52,6 +52,7 @@ Environment variables:
 - Each scenario runs with `freeze: false` and `freeze: true`. With `freeze: true` the initial state is deep-frozen before timing starts, the same as state that earlier Immer or Mutative calls produced. Auto-freeze is turned on for every library in that case, including Mutative.
 - Initial states are built once and cached, outside the timed region.
 - The default scenarios use a 100-item array. `10k-*` scenarios use a 10,000-item array: toggle one field, update via `find`, push one item, remove one item.
+- `rtkq-response-1k` and `rtkq-response-10k` store a newly built API response (1,000 or 10,000 small objects) in the state. The response is built inside the timed function, so every run hands the library new unfrozen data to walk and, with `freeze: true`, deep-freeze. The build cost (~20µs per 1k items) is included for every version.
 - `*-reuse`, `mixed-sequence`, `rtkq-sequence` and `10k-chain10-*` feed each result into the next call, so later steps start from state the library itself produced.
 
 ### Analyzing CPU Profiles

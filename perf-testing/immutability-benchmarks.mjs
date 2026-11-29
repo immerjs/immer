@@ -220,6 +220,28 @@ const rtkqResolved = index => ({
 	}
 })
 
+// A fresh API response, built inside the timed function so every run stores
+// new unfrozen data that the library has to walk (and freeze, if enabled)
+const makeResponsePayload = count => ({
+	items: Array.from({length: count}, (_, i) => ({
+		id: i,
+		title: `Item ${i}`,
+		tags: ["a", "b"],
+		author: {id: i % 50, name: `Author ${i % 50}`},
+		stats: {views: i * 3, likes: i % 7}
+	})),
+	total: count,
+	page: 1
+})
+
+const rtkqResponse = (index, count) => ({
+	type: "rtkq/response",
+	payload: {
+		cacheKey: `response-${index}`,
+		data: makeResponsePayload(count)
+	}
+})
+
 const actions = {
 	add,
 	remove,
@@ -431,7 +453,7 @@ const vanillaReducer = (state = createInitialState(), action) => {
 								...item,
 								value: action.payload.value,
 								nested: {...item.nested, data: action.payload.nestedData}
-						  }
+							}
 						: item
 				)
 			}
@@ -493,7 +515,7 @@ const vanillaReducer = (state = createInitialState(), action) => {
 								...item,
 								value: action.payload.value,
 								nested: {...item.nested, data: action.payload.nestedData}
-						  }
+							}
 						: item
 				)
 			}
@@ -509,7 +531,7 @@ const vanillaReducer = (state = createInitialState(), action) => {
 								...item,
 								value: update.value,
 								nested: {...item.nested, data: update.nestedData}
-						  }
+							}
 						: item
 				})
 			}
@@ -555,6 +577,20 @@ const vanillaReducer = (state = createInitialState(), action) => {
 				}
 			}
 		}
+		case "rtkq/response":
+			return {
+				...state,
+				api: {
+					...state.api,
+					queries: {
+						...state.api.queries,
+						[action.payload.cacheKey]: {
+							status: "fulfilled",
+							data: action.payload.data
+						}
+					}
+				}
+			}
 		default:
 			return state
 	}
@@ -676,6 +712,13 @@ const createImmerReducer = produce => {
 					// provided and subscriptions don't change on resolved
 					break
 				}
+				case "rtkq/response": {
+					draft.api.queries[action.payload.cacheKey] = {
+						status: "fulfilled",
+						data: action.payload.data
+					}
+					break
+				}
 			}
 		})
 
@@ -708,8 +751,8 @@ function setupVersion(version, freeze) {
 // reducers. Freeze-on runs start from a deep-frozen base.
 function defineScenario(name, arraySize, runSteps) {
 	if (!includeScenario(name)) return
-	summary(function() {
-		bench(`${name}: $version (freeze: $freeze)`, function*(args) {
+	summary(function () {
+		bench(`${name}: $version (freeze: $freeze)`, function* (args) {
 			const version = args.get("version")
 			const freeze = args.get("freeze")
 			const reducer = reducers[version]
@@ -779,6 +822,14 @@ function createBenchmarks() {
 		}
 		return state
 	})
+
+	// Store a freshly built response of 1k / 10k items in the state
+	defineScenario("rtkq-response-1k", size, (reducer, base) =>
+		reducer(base, rtkqResponse(0, 1000))
+	)
+	defineScenario("rtkq-response-10k", size, (reducer, base) =>
+		reducer(base, rtkqResponse(0, 10000))
+	)
 
 	// Large array (10k items), single operation
 	const middle = largeSize / 2
