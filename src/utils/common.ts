@@ -44,7 +44,8 @@ export function isModified(value: any): boolean {
 /** Returns true if the given value can be drafted by Immer */
 /*#__PURE__*/
 export function isDraftable(value: any): boolean {
-	if (!value) return false
+	if (!value || (typeof value !== "object" && typeof value !== "function"))
+		return false
 	return (
 		isPlainObject(value) ||
 		isArray(value) ||

@@ -306,7 +306,12 @@ export function handleValue(
 	each(
 		entries,
 		(key, value) => {
-			if (isDraft(value)) {
+			if (
+				value === null ||
+				(typeof value !== "object" && typeof value !== "function")
+			) {
+				if (targetType === ArchType.Set) target.add(value)
+			} else if (isDraft(value)) {
 				const state: ImmerState = value[DRAFT_STATE]
 				if (isSameScope(state, rootScope)) {
 					// Replace draft with finalized value
