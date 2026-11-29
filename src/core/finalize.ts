@@ -139,7 +139,7 @@ function freezeDraftCopies(scope: ImmerScope) {
 	}
 }
 
-function hasAssignedIndex(assigned: Map<any, boolean>) {
+function hasAssignedIndex(assigned: Map<unknown, boolean>) {
 	for (const [key, isAssigned] of assigned) {
 		if (isAssigned && key !== "length") return true
 	}
@@ -147,12 +147,12 @@ function hasAssignedIndex(assigned: Map<any, boolean>) {
 }
 
 // Matches the keys that a deep `freeze` visits
-function isWalkedByFreeze(state: ImmerState, copy: any, key: any) {
+function isWalkedByFreeze(state: ImmerState, copy: object, key: unknown) {
 	switch (state.type_) {
 		case ArchType.Map:
 			return true
 		case ArchType.Array:
-			return isArrayIndex(key)
+			return isArrayIndex(key as string | number)
 		default:
 			return (
 				typeof key === "string" &&
@@ -161,7 +161,7 @@ function isWalkedByFreeze(state: ImmerState, copy: any, key: any) {
 	}
 }
 
-function isArrayIndex(key: any) {
+function isArrayIndex(key: string | number) {
 	const index = +key
 	return index >>> 0 === index && "" + index === "" + key
 }
