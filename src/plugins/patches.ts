@@ -143,11 +143,12 @@ export function enablePatches() {
 		basePath: PatchPath,
 		scope: ImmerScope
 	): void {
-		if (state.scope_.processedForPatches_.has(state)) {
+		const processed = (state.scope_.processedForPatches_ ??= new Set())
+		if (processed.has(state)) {
 			return
 		}
 
-		state.scope_.processedForPatches_.add(state)
+		processed.add(state)
 
 		const {patches_, inversePatches_} = scope
 

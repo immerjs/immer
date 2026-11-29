@@ -28,8 +28,8 @@ export interface ImmerScope {
 	patchListener_?: PatchListener
 	immer_: Immer
 	unfinalizedDrafts_: number
-	handledSet_: Set<any>
-	processedForPatches_: Set<any>
+	handledSet_: Set<any> | undefined
+	processedForPatches_: Set<any> | undefined
 }
 
 let currentScope: ImmerScope | undefined
@@ -47,8 +47,8 @@ let createScope = (
 	// need to prevent auto-freezing so the unowned draft can be finalized.
 	canAutoFreeze_: true,
 	unfinalizedDrafts_: 0,
-	handledSet_: new Set(),
-	processedForPatches_: new Set(),
+	handledSet_: undefined,
+	processedForPatches_: undefined,
 	mapSetPlugin_: isPluginLoaded(PluginMapSet)
 		? getPlugin(PluginMapSet)
 		: undefined,
