@@ -315,7 +315,10 @@ function isRelocatedBaseRef(state: ImmerState, prop: PropertyKey, value: any) {
 	) {
 		return false
 	}
-	return (state as ProxyArrayState).baseRefs_!.has(value)
+	// Built on first use: most producers never read an element after a
+	// reordering call, and building the set is O(n)
+	const arrayState = state as ProxyArrayState
+	return (arrayState.baseRefs_ ??= new Set(arrayState.base_)).has(value)
 }
 
 function readPropFromProto(state: ImmerState, source: any, prop: PropertyKey) {
