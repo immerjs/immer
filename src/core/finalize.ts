@@ -303,28 +303,32 @@ export function handleValue(
 	if (targetType === ArchType.Set) target.clear()
 
 	// Process ALL properties/entries
-	each(entries, (key, value) => {
-		if (isDraft(value)) {
-			const state: ImmerState = value[DRAFT_STATE]
-			if (isSameScope(state, rootScope)) {
-				// Replace draft with finalized value
+	each(
+		entries,
+		(key, value) => {
+			if (isDraft(value)) {
+				const state: ImmerState = value[DRAFT_STATE]
+				if (isSameScope(state, rootScope)) {
+					// Replace draft with finalized value
 
-				const updatedValue = getFinalValue(state)
+					const updatedValue = getFinalValue(state)
 
-				set(target, key, updatedValue, targetType)
+					set(target, key, updatedValue, targetType)
 
-				markStateFinalized(state)
-			} else if (targetType === ArchType.Set) {
-				target.add(value)
+					markStateFinalized(state)
+				} else if (targetType === ArchType.Set) {
+					target.add(value)
+				}
+			} else {
+				if (isDraftable(value)) {
+					// Recursively handle nested values
+					handleValue(value, handledSet, rootScope)
+				}
+				if (targetType === ArchType.Set) target.add(value)
 			}
-		} else {
-			if (isDraftable(value)) {
-				// Recursively handle nested values
-				handleValue(value, handledSet, rootScope)
-			}
-			if (targetType === ArchType.Set) target.add(value)
-		}
-	})
+		},
+		rootScope.immer_.shouldUseStrictIteration()
+	)
 
 	return target
 }
