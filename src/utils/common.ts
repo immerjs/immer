@@ -209,6 +209,8 @@ export let getValue = <T extends object>(value: T): T => {
 export let getFinalValue = (state: ImmerState): any =>
 	state.modified_ ? state.copy_ : state.base_
 
+const arrayValues = Array[PROTOTYPE][Symbol.iterator]
+
 /*#__PURE__*/
 export function shallowCopy(base: any, strict: StrictMode) {
 	if (isMap(base)) {
@@ -217,7 +219,21 @@ export function shallowCopy(base: any, strict: StrictMode) {
 	if (isSet(base)) {
 		return new Set(base)
 	}
-	if (isArray(base)) return Array[PROTOTYPE].slice.call(base)
+	if (isArray(base)) {
+		// V8's `slice` is very slow on frozen arrays, while spread is not.
+		// Spread goes through the iterator and turns holes into `undefined`.
+		// Holes are only preserved in strict mode, since scanning for them
+		// costs more than the copy itself.
+		if (
+			O.isFrozen(base) &&
+			O.getPrototypeOf(base) === Array[PROTOTYPE] &&
+			base[Symbol.iterator] === arrayValues &&
+			(strict !== true || !base.includes(undefined))
+		) {
+			return [...base]
+		}
+		return Array[PROTOTYPE].slice.call(base)
+	}
 
 	const isPlain = isPlainObject(base)
 
