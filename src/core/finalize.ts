@@ -70,8 +70,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 
 	const state: ImmerState = value[DRAFT_STATE]
 	if (!state) {
-		const finalValue = handleValue(value, rootScope.handledSet_, rootScope)
-		return finalValue
+		return handleValue(value, rootScope)
 	}
 
 	// Never finalize drafts owned by another scope
@@ -306,7 +305,7 @@ export function handleCrossReference(
 			if (target.type_ === ArchType.Set) {
 				if (targetCopy.has(value)) {
 					// Process the value to replace any nested drafts
-					handleValue(value, scope_.handledSet_, scope_)
+					handleValue(value, scope_)
 				}
 			} else {
 				// Maps/objects
@@ -319,11 +318,7 @@ export function handleCrossReference(
 					) {
 						// This might be a non-draft value that has drafts
 						// inside. We do need to recurse here to handle those.
-						handleValue(
-							get(target.copy_, key, target.type_),
-							scope_.handledSet_,
-							scope_
-						)
+						handleValue(get(target.copy_, key, target.type_), scope_)
 					}
 				}
 			}
@@ -331,11 +326,7 @@ export function handleCrossReference(
 	}
 }
 
-export function handleValue(
-	target: any,
-	handledSet: Set<any>,
-	rootScope: ImmerScope
-) {
+export function handleValue(target: any, rootScope: ImmerScope) {
 	if (!rootScope.immer_.autoFreeze_ && rootScope.unfinalizedDrafts_ < 1) {
 		// optimization: if an object is not a draft, and we don't have to
 		// deepfreeze everything, and we are sure that no drafts are left in the remaining object
@@ -344,6 +335,8 @@ export function handleValue(
 		// See add-data.js perf test
 		return target
 	}
+
+	const handledSet = (rootScope.handledSet_ ??= new Set())
 
 	// Skip if already handled, frozen, or not draftable
 	if (
@@ -367,7 +360,12 @@ export function handleValue(
 	each(
 		entries,
 		(key, value) => {
-			if (isDraft(value)) {
+			if (
+				value === null ||
+				(typeof value !== "object" && typeof value !== "function")
+			) {
+				if (targetType === ArchType.Set) target.add(value)
+			} else if (isDraft(value)) {
 				const state: ImmerState = value[DRAFT_STATE]
 				if (isSameScope(state, rootScope)) {
 					// Replace draft with finalized value
@@ -383,7 +381,7 @@ export function handleValue(
 			} else {
 				if (isDraftable(value)) {
 					// Recursively handle nested values
-					handleValue(value, handledSet, rootScope)
+					handleValue(value, rootScope)
 				}
 				if (targetType === ArchType.Set) target.add(value)
 			}
