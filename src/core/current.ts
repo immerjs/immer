@@ -6,6 +6,7 @@ import {
 	each,
 	DRAFT_STATE,
 	set,
+	get,
 	ImmerState,
 	isDraftable,
 	isFrozen,
@@ -35,11 +36,15 @@ function currentImpl(value: any): any {
 	}
 	// Rebuild Sets so snapshots replace their draft values in insertion order.
 	const source = copy
-	if (isSet(copy)) copy = new Set()
-	// recurse
+	const setCopy = isSet(copy)
+	if (setCopy) copy = new Set()
+	// Children a draft still shares with its base hold no drafts, so they are reused as is
+	const base = state && !setCopy ? state.base_ : undefined
 	each(
 		source,
 		(key, childValue) => {
+			if (base !== undefined && childValue === get(base, key, state!.type_))
+				return
 			set(copy, key, currentImpl(childValue))
 		},
 		strict
