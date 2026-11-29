@@ -123,12 +123,12 @@ export function getArchtype(thing: any): ArchType {
 	return state
 		? state.type_
 		: isArray(thing)
-		? ArchType.Array
-		: isMap(thing)
-		? ArchType.Map
-		: isSet(thing)
-		? ArchType.Set
-		: ArchType.Object
+			? ArchType.Array
+			: isMap(thing)
+				? ArchType.Map
+				: isSet(thing)
+					? ArchType.Set
+					: ArchType.Object
 }
 
 /*#__PURE__*/
@@ -285,7 +285,7 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 	return obj
 }
 
-function freezeChild(_key: unknown, value: any) {
+function freezeChild(_key: unknown, value: unknown) {
 	if (
 		value !== null &&
 		(typeof value === "object" || typeof value === "function")

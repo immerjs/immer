@@ -28,8 +28,8 @@ export interface ImmerScope {
 	patchListener_?: PatchListener
 	immer_: Immer
 	unfinalizedDrafts_: number
-	handledSet_: Set<any> | undefined
-	processedForPatches_: Set<any> | undefined
+	handledSet_: Set<object> | undefined
+	processedForPatches_: Set<ImmerState> | undefined
 }
 
 let currentScope: ImmerScope | undefined
