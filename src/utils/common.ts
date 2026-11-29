@@ -100,7 +100,8 @@ export function each<T extends Objectish>(
 	strict?: boolean
 ): void
 export function each(obj: any, iter: any, strict: boolean = true) {
-	if (getArchtype(obj) === ArchType.Object) {
+	const type = getArchtype(obj)
+	if (type === ArchType.Object) {
 		// If strict, we do a full iteration including symbols and non-enumerable properties
 		// Otherwise, we only iterate enumerable string properties for performance
 		const keys = strict ? Reflect.ownKeys(obj) : O.keys(obj)
@@ -108,6 +109,8 @@ export function each(obj: any, iter: any, strict: boolean = true) {
 			const key = keys[i]
 			iter(key, obj[key], obj)
 		}
+	} else if (type === ArchType.Array) {
+		for (let i = 0; i < obj.length; i++) iter(i, obj[i], obj)
 	} else {
 		obj.forEach((entry: any, index: any) => iter(index, entry, obj))
 	}
