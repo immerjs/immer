@@ -170,6 +170,54 @@ function runTests(name) {
 			expect(next.byId.moved).toBe(next.items[0])
 		})
 
+		it("leaves an external value mutable after deleting its draft", () => {
+			const payload = {count: 0}
+			const next = produce({child: {}}, draft => {
+				draft.child.payload = payload
+				delete draft.child
+			})
+			expect(next).toEqual({})
+			payload.count++
+			expect(payload.count).toBe(1)
+		})
+
+		it("only freezes values in drafts that remain in the result", () => {
+			const symbol = Symbol("kept")
+			const base = freeze({group: {first: {}, second: {}}, [symbol]: {}}, true)
+			const discarded = {inner: {}}
+			const moved = {inner: {}}
+			const kept = {inner: {}}
+			const next = produce(base, draft => {
+				draft.group.first.value = discarded
+				draft.group.second.value = moved
+				draft.wrapper = {child: draft.group.second}
+				draft[symbol].value = kept
+				delete draft.group
+			})
+			expect(isFrozen(discarded)).toBe(false)
+			expect(isFrozen(discarded.inner)).toBe(false)
+			expect(next.wrapper.child.value).toBe(moved)
+			expectDeepFrozen(next)
+			expectDeepFrozen(next[symbol])
+		})
+
+		it("leaves values mutable when their map and set entries are removed", () => {
+			const base = {map: new Map([[undefined, {}]]), set: new Set([{}])}
+			const fromMap = {}
+			const fromSet = {}
+			const next = produce(base, draft => {
+				draft.map.get(undefined).value = fromMap
+				for (const entry of draft.set) entry.value = fromSet
+				draft.map.clear()
+				draft.set.clear()
+			})
+			expect(next.map.size).toBe(0)
+			expect(next.set.size).toBe(0)
+			expectDeepFrozen(next)
+			expect(isFrozen(fromMap)).toBe(false)
+			expect(isFrozen(fromSet)).toBe(false)
+		})
+
 		it("deep freezes values returned from the recipe", () => {
 			const base = createFrozenBase()
 			const next = produce(base, draft => ({

@@ -53,7 +53,7 @@ export function processResult(result: any, scope: ImmerScope) {
 	}
 
 	if (shouldAutoFreeze(scope)) {
-		freezeDraftCopies(scope)
+		freezeDraftCopies(scope, result)
 		freeze(result, true)
 	}
 
@@ -104,16 +104,17 @@ function finalize(rootScope: ImmerScope, value: any) {
 let shouldAutoFreeze = (scope: ImmerScope) =>
 	!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_
 
-// Freezes the copy of every modified draft once all finalization callbacks have run.
+// Freezes the copy of each modified draft that remains in the result.
 // Drafts are visited children first, so a copy is shallow-frozen and only the
 // values written into it are deep-frozen. Values that came from a frozen base are
 // already frozen, so the walk never descends into unchanged subtrees.
-function freezeDraftCopies(scope: ImmerScope) {
-	const drafts = scope.drafts_
+function freezeDraftCopies(scope: ImmerScope, result: any) {
+	const drafts = scope.drafts_.filter(state => state.modified_)
+	const discarded = getDiscardedCopies(scope, result, drafts)
 	for (let i = drafts.length - 1; i >= 0; i--) {
 		const state = drafts[i]
 		const {copy_} = state
-		if (!state.modified_ || !copy_ || isFrozen(copy_)) continue
+		if (!copy_ || isFrozen(copy_) || discarded?.has(copy_)) continue
 		if (!isFrozen(state.base_) || state.type_ === ArchType.Set) {
 			freeze(copy_, true)
 			continue
@@ -135,6 +136,43 @@ function freezeDraftCopies(scope: ImmerScope) {
 			})
 		}
 		freeze(copy_)
+	}
+}
+
+// The usual case needs no tree walk: each modified copy still occupies its
+// original slot, all the way to the root. If a draft was moved or removed,
+// follow references from the result before freezing any of its copies.
+function getDiscardedCopies(
+	scope: ImmerScope,
+	result: any,
+	drafts: ImmerState[]
+) {
+	for (let i = 1; i < drafts.length; i++) {
+		const {parent_, key_, copy_} = drafts[i]
+		if (!parent_) continue
+		if (
+			parent_.type_ === ArchType.Set
+				? parent_.copy_!.has(copy_)
+				: get(parent_.copy_!, key_!, parent_.type_) === copy_
+		)
+			continue
+
+		// Only draft copies and new objects that were checked for nested drafts
+		// can contain another copy. Unchanged base subtrees need no inspection.
+		const unvisited = new Set(scope.handledSet_)
+		for (const draft of drafts) {
+			unvisited.add(draft.copy_)
+		}
+		function visit(_key: unknown, value: any) {
+			if (unvisited.delete(value)) {
+				const strict =
+					!scope.handledSet_?.has(value) ||
+					scope.immer_.shouldUseStrictIteration()
+				each(value, visit, strict)
+			}
+		}
+		visit(undefined, result)
+		return unvisited
 	}
 }
 
