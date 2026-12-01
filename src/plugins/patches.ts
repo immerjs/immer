@@ -29,7 +29,9 @@ import {
 	CONSTRUCTOR,
 	PluginPatches,
 	isArray,
-	PROTOTYPE
+	PROTOTYPE,
+	getValue,
+	latest
 } from "../internal"
 
 export function enablePatches() {
@@ -137,6 +139,32 @@ export function enablePatches() {
 	const REPLACE = "replace"
 	const ADD = "add"
 	const REMOVE = "remove"
+	const cloneOrigins = new WeakMap<object, any>()
+	const originsWithClones = new WeakSet<object>()
+
+	function isWeakKey(value: any): value is object {
+		return !!value && (isObjectish(value) || isFunction(value))
+	}
+
+	function unwrapDraftBase(value: any) {
+		return getProxyDraft(value)?.base_ ?? value
+	}
+
+	function trackCloneOrigin(cloned: any, original: any) {
+		if (cloned !== original && isWeakKey(cloned)) {
+			const raw = getValue(original)
+			const origin = (isWeakKey(raw) && cloneOrigins.get(raw)) || raw
+			cloneOrigins.set(cloned, origin)
+			if (isWeakKey(origin)) originsWithClones.add(origin)
+			return origin
+		}
+	}
+
+	function indexSetOriginEntry(index: Map<any, any[]>, origin: any, item: any) {
+		const list = index.get(origin)
+		if (list) list.push(item)
+		else index.set(origin, [item])
+	}
 
 	function generatePatches_(
 		state: ImmerState,
@@ -336,6 +364,89 @@ export function enablePatches() {
 	}
 
 	function applyPatches_<T>(draft: T, patches: readonly Patch[]): T {
+		let setOriginIndexes: Map<any, Map<any, any[]>> | undefined
+
+		function getSetOriginIndex(set: any): Map<any, any[]> {
+			if (!setOriginIndexes) setOriginIndexes = new Map()
+			let index = setOriginIndexes.get(set)
+			if (!index) {
+				index = new Map()
+				const state = getProxyDraft(set) as SetState | null
+				const entries: Set<any> = state ? latest(state) : set
+				entries.forEach(item => {
+					const raw = unwrapDraftBase(item)
+					if (isWeakKey(raw)) {
+						const origin = cloneOrigins.get(raw)
+						if (origin !== undefined) {
+							indexSetOriginEntry(index!, origin, item)
+						}
+					}
+				})
+				setOriginIndexes.set(set, index)
+			}
+			return index
+		}
+
+		function hasByOrigin(set: any, rawValue: any, tryDirect: boolean): boolean {
+			if (tryDirect && set.has(rawValue)) return true
+			const targetOrigin = cloneOrigins.get(rawValue) ?? rawValue
+			if (targetOrigin !== rawValue && set.has(targetOrigin)) return true
+			if (!originsWithClones.has(targetOrigin)) return false
+			const index = getSetOriginIndex(set)
+			const list = index.get(targetOrigin)
+			if (list) {
+				for (let i = list.length - 1; i >= 0; i--) {
+					if (set.has(list[i])) return true
+					list.splice(i, 1)
+				}
+				index.delete(targetOrigin)
+			}
+			return false
+		}
+
+		function hasInSet(set: any, value: any): boolean {
+			if (set.has(value)) return true
+			if (!isWeakKey(value)) return false
+			const rawValue = getValue(value)
+			return hasByOrigin(set, rawValue, rawValue !== value)
+		}
+
+		function deleteByOrigin(
+			set: any,
+			rawValue: any,
+			tryDirect: boolean
+		): boolean {
+			if (tryDirect && set.delete(rawValue)) return true
+			const targetOrigin = cloneOrigins.get(rawValue) ?? rawValue
+			if (targetOrigin !== rawValue && set.delete(targetOrigin)) return true
+			if (!originsWithClones.has(targetOrigin)) return false
+			const index = getSetOriginIndex(set)
+			const list = index.get(targetOrigin)
+			if (list) {
+				while (list.length > 0) {
+					const match = list.pop()!
+					if (set.delete(match)) {
+						if (list.length === 0) index.delete(targetOrigin)
+						return true
+					}
+				}
+				index.delete(targetOrigin)
+			}
+			return false
+		}
+
+		function deleteFromSet(set: any, value: any): boolean {
+			if (set.delete(value)) return true
+			if (!isWeakKey(value)) return false
+			const draftState = getProxyDraft(value)
+			if (draftState) {
+				if (draftState.modified_ && deleteByOrigin(set, draftState.copy_, true))
+					return true
+				return deleteByOrigin(set, draftState.base_, true)
+			}
+			return deleteByOrigin(set, value, false)
+		}
+
 		patches.forEach(patch => {
 			const {path, op} = patch
 
@@ -364,10 +475,10 @@ export function enablePatches() {
 			}
 
 			const type = getArchtype(base)
-			const value = deepClonePatchValue(patch.value) // used to clone patch to ensure original patch is not modified, see #411
 			const key = path[path.length - 1]
 			switch (op) {
-				case REPLACE:
+				case REPLACE: {
+					const value = deepClonePatchValue(patch.value) // used to clone patch to ensure original patch is not modified, see #411
 					switch (type) {
 						case ArchType.Map:
 							return base.set(key, value)
@@ -381,7 +492,10 @@ export function enablePatches() {
 							// @ts-ignore
 							return (base[key] = value)
 					}
-				case ADD:
+				}
+				case ADD: {
+					if (type === ArchType.Set && hasInSet(base, patch.value)) return
+					const value = deepClonePatchValue(patch.value) // used to clone patch to ensure original patch is not modified, see #411
 					switch (type) {
 						case ArchType.Array:
 							return key === "-"
@@ -389,11 +503,19 @@ export function enablePatches() {
 								: base.splice(key as any, 0, value)
 						case ArchType.Map:
 							return base.set(key, value)
-						case ArchType.Set:
-							return base.add(value)
+						case ArchType.Set: {
+							const origin = trackCloneOrigin(value, patch.value)
+							base.add(value)
+							if (origin !== undefined) {
+								const index = setOriginIndexes?.get(base)
+								if (index) indexSetOriginEntry(index, origin, value)
+							}
+							return base
+						}
 						default:
 							return (base[key] = value)
 					}
+				}
 				case REMOVE:
 					switch (type) {
 						case ArchType.Array:
@@ -401,7 +523,7 @@ export function enablePatches() {
 						case ArchType.Map:
 							return base.delete(key)
 						case ArchType.Set:
-							return base.delete(patch.value)
+							return deleteFromSet(base, patch.value)
 						default:
 							return delete base[key]
 					}
@@ -424,7 +546,15 @@ export function enablePatches() {
 			return new Map(
 				Array.from(obj.entries()).map(([k, v]) => [k, deepClonePatchValue(v)])
 			)
-		if (isSet(obj)) return new Set(Array.from(obj).map(deepClonePatchValue))
+		if (isSet(obj)) {
+			const cloned = new Set()
+			obj.forEach(entry => {
+				const clonedEntry = deepClonePatchValue(entry)
+				trackCloneOrigin(clonedEntry, entry)
+				cloned.add(clonedEntry)
+			})
+			return cloned
+		}
 		const cloned = Object.create(getPrototypeOf(obj))
 		for (const key in obj) cloned[key] = deepClonePatchValue(obj[key])
 		if (has(obj, immerable)) cloned[immerable] = obj[immerable]
