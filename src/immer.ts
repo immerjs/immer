@@ -9,6 +9,7 @@ import {
 export {
 	Draft,
 	WritableDraft,
+	WritableNonArrayDraft,
 	Immutable,
 	Patch,
 	PatchListener,
@@ -17,6 +18,7 @@ export {
 	current,
 	isDraft,
 	isDraftable,
+	isModified,
 	NOTHING as nothing,
 	DRAFTABLE as immerable,
 	freeze,
@@ -73,7 +75,7 @@ export const setUseStrictShallowCopy =
  * Pass false to use loose iteration that only processes enumerable string properties.
  * This skips symbols and non-enumerable properties for maximum performance.
  *
- * By default, strict iteration is enabled (includes all own properties).
+ * By default, strict iteration is disabled (only enumerable string properties).
  */
 export const setUseStrictIteration =
 	/* @__PURE__ */ immer.setUseStrictIteration.bind(immer)

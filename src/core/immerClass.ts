@@ -55,8 +55,9 @@ export class Immer implements ProducersFns {
 		useStrictIteration?: boolean
 	}) {
 		if (isBoolean(config?.autoFreeze)) this.setAutoFreeze(config!.autoFreeze)
-		if (isBoolean(config?.useStrictShallowCopy))
-			this.setUseStrictShallowCopy(config!.useStrictShallowCopy)
+		const strictShallowCopy = config?.useStrictShallowCopy
+		if (isBoolean(strictShallowCopy) || strictShallowCopy === "class_only")
+			this.setUseStrictShallowCopy(strictShallowCopy)
 		if (isBoolean(config?.useStrictIteration))
 			this.setUseStrictIteration(config!.useStrictIteration)
 	}
@@ -189,10 +190,10 @@ export class Immer implements ProducersFns {
 	}
 
 	/**
-	 * Pass false to use faster iteration that skips non-enumerable properties
-	 * but still handles symbols for compatibility.
+	 * Pass false to use faster iteration that skips symbols and non-enumerable
+	 * properties.
 	 *
-	 * By default, strict iteration is enabled (includes all own properties).
+	 * By default, strict iteration is disabled (only enumerable string properties).
 	 */
 	setUseStrictIteration(value: boolean) {
 		this.useStrictIteration_ = value
@@ -247,7 +248,7 @@ export function createProxy<T extends Objectish>(
 			: createProxyProxy(value, parent)
 
 	const scope = parent?.scope_ ?? getCurrentScope()
-	scope.drafts_.push(draft)
+	scope.drafts_.push(state)
 
 	// Ensure the parent callbacks are passed down so we actually
 	// track all callbacks added throughout the tree

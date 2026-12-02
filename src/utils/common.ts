@@ -28,10 +28,24 @@ export const VALUE = "value"
 /*#__PURE__*/
 export let isDraft = (value: any): boolean => !!value && !!value[DRAFT_STATE]
 
+/**
+ * Returns true if the given value is an Immer draft that has been modified,
+ * either directly or through one of its nested drafts. Modifications made to
+ * a nested draft mark all of its parent drafts as modified as well, so this
+ * also reports modifications that happened anywhere inside the given draft.
+ * Returns false for values that are not drafts.
+ */
+/*#__PURE__*/
+export function isModified(value: any): boolean {
+	if (!isDraft(value)) return false
+	return value[DRAFT_STATE].modified_
+}
+
 /** Returns true if the given value can be drafted by Immer */
 /*#__PURE__*/
 export function isDraftable(value: any): boolean {
-	if (!value) return false
+	if (!value || (typeof value !== "object" && typeof value !== "function"))
+		return false
 	return (
 		isPlainObject(value) ||
 		isArray(value) ||
@@ -87,13 +101,17 @@ export function each<T extends Objectish>(
 	strict?: boolean
 ): void
 export function each(obj: any, iter: any, strict: boolean = true) {
-	if (getArchtype(obj) === ArchType.Object) {
+	const type = getArchtype(obj)
+	if (type === ArchType.Object) {
 		// If strict, we do a full iteration including symbols and non-enumerable properties
 		// Otherwise, we only iterate enumerable string properties for performance
 		const keys = strict ? Reflect.ownKeys(obj) : O.keys(obj)
-		keys.forEach(key => {
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i]
 			iter(key, obj[key], obj)
-		})
+		}
+	} else if (type === ArchType.Array) {
+		for (let i = 0; i < obj.length; i++) iter(i, obj[i], obj)
 	} else {
 		obj.forEach((entry: any, index: any) => iter(index, entry, obj))
 	}
@@ -105,12 +123,12 @@ export function getArchtype(thing: any): ArchType {
 	return state
 		? state.type_
 		: isArray(thing)
-		? ArchType.Array
-		: isMap(thing)
-		? ArchType.Map
-		: isSet(thing)
-		? ArchType.Set
-		: ArchType.Object
+			? ArchType.Array
+			: isMap(thing)
+				? ArchType.Map
+				: isSet(thing)
+					? ArchType.Set
+					: ArchType.Object
 }
 
 /*#__PURE__*/
@@ -196,6 +214,8 @@ export let getValue = <T extends object>(value: T): T => {
 export let getFinalValue = (state: ImmerState): any =>
 	state.modified_ ? state.copy_ : state.base_
 
+const arrayValues = Array[PROTOTYPE][Symbol.iterator]
+
 /*#__PURE__*/
 export function shallowCopy(base: any, strict: StrictMode) {
 	if (isMap(base)) {
@@ -204,7 +224,21 @@ export function shallowCopy(base: any, strict: StrictMode) {
 	if (isSet(base)) {
 		return new Set(base)
 	}
-	if (isArray(base)) return Array[PROTOTYPE].slice.call(base)
+	if (isArray(base)) {
+		// V8's `slice` is very slow on frozen arrays, while spread is not.
+		// Spread goes through the iterator and turns holes into `undefined`.
+		// Holes are only preserved in strict mode, since scanning for them
+		// costs more than the copy itself.
+		if (
+			O.isFrozen(base) &&
+			O.getPrototypeOf(base) === Array[PROTOTYPE] &&
+			base[Symbol.iterator] === arrayValues &&
+			(strict !== true || !base.includes(undefined))
+		) {
+			return [...base]
+		}
+		return Array[PROTOTYPE].slice.call(base)
+	}
 
 	const isPlain = isPlainObject(base)
 
@@ -262,17 +296,17 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 		})
 	}
 	O.freeze(obj)
-	if (deep)
-		// See #590, don't recurse into non-enumerable / Symbol properties when freezing
-		// So use Object.values (only string-like, enumerables) instead of each()
-		each(
-			obj,
-			(_key, value) => {
-				freeze(value, true)
-			},
-			false
-		)
+	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
+	if (deep) each(obj, freezeChild, false)
 	return obj
+}
+
+function freezeChild(_key: unknown, value: unknown) {
+	if (
+		value !== null &&
+		(typeof value === "object" || typeof value === "function")
+	)
+		freeze(value, true)
 }
 
 function dontMutateFrozenCollections() {
