@@ -97,4 +97,21 @@ function runTests(name) {
 			]
 		])
 	})
+
+	it("support an initial state for curried produceWithPatches", () => {
+		const increment = produceWithPatches(
+			(draft, delta = 1) => {
+				draft.x += delta
+			},
+			{x: 1}
+		)
+
+		expect(increment()).toEqual([
+			{x: 2},
+			[{op: "replace", path: ["x"], value: 2}],
+			[{op: "replace", path: ["x"], value: 1}]
+		])
+		expect(increment(undefined, 3)[0]).toEqual({x: 4})
+		expect(increment({x: 5}, 2)[0]).toEqual({x: 7})
+	})
 }
