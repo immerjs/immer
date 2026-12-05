@@ -138,8 +138,15 @@ export class Immer implements ProducersFns {
 	produceWithPatches: IProduceWithPatches = (base: any, recipe?: any): any => {
 		// curried invocation
 		if (isFunction(base)) {
-			return (state: any, ...args: any[]) =>
-				this.produceWithPatches(state, (draft: any) => base(draft, ...args))
+			const defaultBase = recipe
+			const self = this
+			return function curriedProduceWithPatches(
+				this: any,
+				state = defaultBase,
+				...args: any[]
+			) {
+				return self.produceWithPatches(state, (draft: any) => base.call(this, draft, ...args)) // prettier-ignore
+			}
 		}
 
 		let patches: Patch[], inversePatches: Patch[]
