@@ -8,7 +8,9 @@ import {
 	produce,
 	original,
 	freeze,
-	enableMapSet
+	enableMapSet,
+	createDraft,
+	finishDraft
 } from "../src/immer"
 
 enableMapSet()
@@ -171,6 +173,114 @@ function runTests(name) {
 				expect(isDraft(c.ar[1])).toBe(false)
 				expect(c.ar[1]).toBe(base.ar[0])
 			})
+		})
+
+		it("will find drafts of the outer producer in a nested producer", () => {
+			let obj, arr, map
+			produce(
+				{
+					user: {name: "a", tags: {x: 1}},
+					list: [{id: 1}],
+					map: new Map([["a", {x: 1}]])
+				},
+				draft => {
+					draft.user = produce(draft.user, user => {
+						user.name = "b"
+						obj = current(user)
+					})
+					draft.list = produce(draft.list, list => {
+						list.push({id: 2})
+						arr = current(list)
+					})
+					draft.map = produce(draft.map, m => {
+						m.set("b", {x: 2})
+						map = current(m)
+					})
+					expect(isDraft(obj.tags)).toBe(false)
+					expect(isDraft(arr[0])).toBe(false)
+					expect(isDraft(map.get("a"))).toBe(false)
+				}
+			)
+			expect(obj).toEqual({name: "b", tags: {x: 1}})
+			expect(arr).toEqual([{id: 1}, {id: 2}])
+			expect(map).toEqual(
+				new Map([
+					["a", {x: 1}],
+					["b", {x: 2}]
+				])
+			)
+		})
+
+		it("will find drafts held by the base of a nested producer", () => {
+			let c
+			produce({user: {tags: {x: 1}}}, draft => {
+				produce({wrapper: {user: draft.user}, n: 0}, inner => {
+					inner.n++
+					c = current(inner)
+				})
+				expect(isDraft(c.wrapper.user)).toBe(false)
+			})
+			expect(c).toEqual({wrapper: {user: {tags: {x: 1}}}, n: 1})
+		})
+
+		it("will find drafts of the outer producer read by a nested producer", () => {
+			let obj, arr, map
+			produce(
+				{user: {tags: {x: 1}}, list: [{id: 1}], map: new Map([["a", {x: 1}]])},
+				draft => {
+					draft.user = produce(draft.user, user => {
+						user.n = user.tags.x
+						obj = current(user)
+					})
+					draft.list = produce(draft.list, list => {
+						list.push({id: list[0].id + 1})
+						arr = current(list)
+					})
+					draft.map = produce(draft.map, m => {
+						m.set("b", {x: m.get("a").x + 1})
+						map = current(m)
+					})
+				}
+			)
+			expect(obj).toEqual({tags: {x: 1}, n: 1})
+			expect(arr).toEqual([{id: 1}, {id: 2}])
+			expect([...map.values()]).toEqual([{x: 1}, {x: 2}])
+		})
+
+		it("will find drafts of the outer producers in a doubly nested producer", () => {
+			let c
+			produce({a: {b: {c: {x: 1}}}}, draft => {
+				draft.a = produce(draft.a, a => {
+					a.b = produce(a.b, b => {
+						b.n = 1
+						c = current(b)
+					})
+				})
+			})
+			expect(c).toEqual({c: {x: 1}, n: 1})
+		})
+
+		it("will find drafts of the outer producer in a Set of a nested producer", () => {
+			let c
+			produce({user: {x: 1}}, draft => {
+				produce({set: new Set([draft.user])}, inner => {
+					inner.set.add(2)
+					c = current(inner)
+				})
+			})
+			expect(c).toEqual({set: new Set([{x: 1}, 2])})
+		})
+
+		it("will find manual drafts in the base of a producer", () => {
+			const draft = createDraft({user: {name: "a", tags: {x: 1}}})
+			let c
+			draft.user = produce(draft.user, user => {
+				user.name = "b"
+				c = current(user)
+			})
+			expect(isDraft(c.tags)).toBe(false)
+			finishDraft(draft)
+			expect(c).toEqual({name: "b", tags: {x: 1}})
 		})
 
 		it("handles map - 1", () => {
