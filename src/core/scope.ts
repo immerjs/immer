@@ -1,9 +1,7 @@
 import {
 	Patch,
 	PatchListener,
-	Drafted,
 	Immer,
-	DRAFT_STATE,
 	ImmerState,
 	ArchType,
 	getPlugin,
@@ -25,13 +23,13 @@ export interface ImmerScope {
 	mapSetPlugin_?: MapSetPlugin
 	arrayMethodsPlugin_?: ArrayMethodsPlugin
 	canAutoFreeze_: boolean
-	drafts_: any[]
+	drafts_: ImmerState[]
 	parent_?: ImmerScope
 	patchListener_?: PatchListener
 	immer_: Immer
 	unfinalizedDrafts_: number
-	handledSet_: Set<any>
-	processedForPatches_: Set<any>
+	handledSet_: Set<object> | undefined
+	processedForPatches_: Set<ImmerState> | undefined
 }
 
 let currentScope: ImmerScope | undefined
@@ -49,8 +47,8 @@ let createScope = (
 	// need to prevent auto-freezing so the unowned draft can be finalized.
 	canAutoFreeze_: true,
 	unfinalizedDrafts_: 0,
-	handledSet_: new Set(),
-	processedForPatches_: new Set(),
+	handledSet_: undefined,
+	processedForPatches_: undefined,
 	mapSetPlugin_: isPluginLoaded(PluginMapSet)
 		? getPlugin(PluginMapSet)
 		: undefined,
@@ -87,8 +85,7 @@ export function leaveScope(scope: ImmerScope) {
 export let enterScope = (immer: Immer) =>
 	(currentScope = createScope(currentScope, immer))
 
-function revokeDraft(draft: Drafted) {
-	const state: ImmerState = draft[DRAFT_STATE]
+function revokeDraft(state: ImmerState) {
 	if (state.type_ === ArchType.Object || state.type_ === ArchType.Array)
 		state.revoke_()
 	else state.revoked_ = true

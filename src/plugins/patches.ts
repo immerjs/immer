@@ -61,12 +61,9 @@ export function enablePatches() {
 			}
 
 			// Check if the value at the key is still related to this draft
-			// It should be either the draft itself, the base, or the copy
-			if (
-				valueAtKey !== state.draft_ &&
-				valueAtKey !== state.base_ &&
-				valueAtKey !== state.copy_
-			) {
+			// It should be either the draft itself or the copy. The base means the
+			// original value was written back, which discards this draft's changes
+			if (valueAtKey !== state.draft_ && valueAtKey !== state.copy_) {
 				return null // Value was replaced with something else
 			}
 			if (proxyDraft != null && proxyDraft.base_ !== state.base_) {
@@ -88,6 +85,18 @@ export function enablePatches() {
 			// Step 4: Validate key still exists in parent
 			if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
 				return null // Key deleted
+			}
+
+			// Once an array's elements have been shifted or reordered, a child's index
+			// no longer matches its position in the base. The array generates a patch
+			// for every index that changed (carrying the finalized child), so a nested
+			// patch at the child's new index is redundant and, for an index past the
+			// base length, points at a path that does not exist yet when it is applied.
+			if (
+				state.parent_!.type_ === ArchType.Array &&
+				(state.parent_ as ProxyArrayState).allIndicesReassigned_
+			) {
+				return null
 			}
 
 			// Step 5: Add key to path
@@ -134,11 +143,12 @@ export function enablePatches() {
 		basePath: PatchPath,
 		scope: ImmerScope
 	): void {
-		if (state.scope_.processedForPatches_.has(state)) {
+		const processed = (state.scope_.processedForPatches_ ??= new Set())
+		if (processed.has(state)) {
 			return
 		}
 
-		state.scope_.processedForPatches_.add(state)
+		processed.add(state)
 
 		const {patches_, inversePatches_} = scope
 
@@ -334,9 +344,10 @@ export function enablePatches() {
 				const parentType = getArchtype(base)
 				let p = path[i]
 				if (
-					parentType !== ArchType.Map &&
 					typeof p !== "string" &&
-					typeof p !== "number"
+					typeof p !== "number" &&
+					typeof p !== "symbol" &&
+					parentType !== ArchType.Map
 				) {
 					p = "" + p
 				}

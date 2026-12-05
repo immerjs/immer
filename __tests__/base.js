@@ -60,7 +60,7 @@ function runBaseTest(
 	useListener,
 	useArrayMethods = false
 ) {
-	const listener = useListener ? function() {} : undefined
+	const listener = useListener ? function () {} : undefined
 
 	const {produce, produceWithPatches} = createPatchedImmer({
 		autoFreeze,
@@ -73,7 +73,7 @@ function runBaseTest(
 		const immer = new Immer(options)
 
 		const {produce} = immer
-		immer.produce = function(...args) {
+		immer.produce = function (...args) {
 			return typeof args[1] === "function" && args.length < 3
 				? produce(...args, listener)
 				: produce(...args)
@@ -463,6 +463,137 @@ function runBaseTest(
 					expect(applyPatches(nextState, inverse)).toEqual(baseState)
 				})
 
+				describe("relocated base objects at previously assigned indices", () => {
+					const createBase = () => ({
+						items: [
+							{id: "a", n: 1},
+							{id: "b", n: 2},
+							{id: "c", n: 3}
+						]
+					})
+
+					// Every recipe ends by writing to an element that is a base object
+					// which an earlier call moved onto an index that already holds an
+					// `assigned_` entry (from push, unshift, an index write or splice).
+					const recipes = {
+						"push, reverse": d => {
+							d.items.push({id: "d", n: 4})
+							d.items.reverse()
+							d.items[3].n = 100
+						},
+						"push, unshift": d => {
+							d.items.push({id: "d", n: 4})
+							d.items.unshift({id: "z", n: 0})
+							d.items[3].n = 100
+						},
+						"unshift, reverse": d => {
+							d.items.unshift({id: "z", n: 0})
+							d.items.reverse()
+							d.items[0].n = 100
+						},
+						"index write, sort": d => {
+							d.items[2] = {id: "x", n: 0}
+							d.items.sort((l, r) => l.n - r.n)
+							d.items[2].n = 100
+						},
+						"splice, reverse": d => {
+							d.items.splice(0, 0, {id: "x", n: 0})
+							d.items.reverse()
+							d.items[0].n = 100
+						}
+					}
+
+					for (const [title, recipe] of Object.entries(recipes)) {
+						test(`${title}: does not mutate the base state`, () => {
+							const base = createBase()
+							const result = produce(base, recipe)
+							expect(base).toEqual(createBase())
+							expect(result.items.filter(i => i.n === 100)).toHaveLength(1)
+						})
+
+						test(`${title}: works on a frozen base state`, () => {
+							const base = deepFreeze(createBase())
+							const result = produce(base, recipe)
+							expect(base).toEqual(createBase())
+							expect(result.items.filter(i => i.n === 100)).toHaveLength(1)
+						})
+					}
+
+					test("find() after push() and sort() returns a draft", () => {
+						const base = deepFreeze({
+							items: [
+								{id: 3, v: 0},
+								{id: 1, v: 0},
+								{id: 2, v: 0}
+							]
+						})
+						const result = produce(base, d => {
+							d.items.push({id: 0, v: 0})
+							d.items.sort((l, r) => l.id - r.id)
+							const found = d.items.find(i => i.id === 3)
+							expect(isDraft(found)).toBe(true)
+							found.v = 5
+						})
+						expect(result.items.map(i => [i.id, i.v])).toEqual([
+							[0, 0],
+							[1, 0],
+							[2, 0],
+							[3, 5]
+						])
+						expect(base.items[0]).toEqual({id: 3, v: 0})
+					})
+
+					test("filter() and slice() after push() and sort() return drafts", () => {
+						const base = deepFreeze({
+							items: [
+								{id: 3, v: 0},
+								{id: 1, v: 0},
+								{id: 2, v: 0}
+							]
+						})
+						const result = produce(base, d => {
+							d.items.push({id: 0, v: 0})
+							d.items.sort((l, r) => l.id - r.id)
+							d.items.filter(i => i.id === 3)[0].v = 5
+							d.items.slice(2, 3)[0].v = 7
+						})
+						expect(result.items.map(i => [i.id, i.v])).toEqual([
+							[0, 0],
+							[1, 0],
+							[2, 7],
+							[3, 5]
+						])
+					})
+
+					test("a newly assigned object is not drafted", () => {
+						const added = {id: "d", n: 4}
+						produce(createBase(), d => {
+							d.items.push(added)
+							d.items.reverse()
+							// `added` is a new user-provided object, not a relocated base
+							// object, so it is handed back as-is
+							expect(d.items[0]).toBe(added)
+							expect(isDraft(d.items[0])).toBe(false)
+							// the relocated base objects are drafted
+							expect(isDraft(d.items[1])).toBe(true)
+						})
+					})
+
+					test("produces valid patches", () => {
+						const base = createBase()
+						const [next, patches, inverse] = produceWithPatches(base, d => {
+							d.items.unshift({id: "z", n: 0})
+							d.items.reverse()
+							d.items[1].n = 100
+						})
+						expect(base).toEqual(createBase())
+						expect(next.items.map(i => i.id)).toEqual(["c", "b", "a", "z"])
+						expect(next.items[1].n).toBe(100)
+						expect(applyPatches(base, patches)).toEqual(next)
+						expect(applyPatches(next, inverse)).toEqual(base)
+					})
+				})
+
 				describe("push()", () => {
 					test("push single item", () => {
 						const base = {items: [{id: 1}, {id: 2}]}
@@ -642,6 +773,54 @@ function runBaseTest(
 						})
 						expect(result.items[1].value).toBe(20)
 					})
+
+					describe("splice() inserting values that contain drafts", () => {
+						const createBase = () => ({items: [{a: 1}, {a: 2}, {a: 3}]})
+
+						test.each([
+							["negative start", -2, [{a: 1}, {copy: {a: 1}}, {a: 2}, {a: 3}]],
+							["start of -1", -1, [{a: 1}, {a: 2}, {copy: {a: 1}}, {a: 3}]],
+							[
+								"start past the end",
+								100,
+								[{a: 1}, {a: 2}, {a: 3}, {copy: {a: 1}}]
+							],
+							["in-range start", 1, [{a: 1}, {copy: {a: 1}}, {a: 2}, {a: 3}]]
+						])("%s", (_title, start, expected) => {
+							const base = createBase()
+							const [result, patches, inverse] = produceWithPatches(
+								base,
+								draft => {
+									draft.items.splice(start, 0, {copy: draft.items[0]})
+								}
+							)
+							expect(result.items).toEqual(expected)
+							expect(base).toEqual(createBase())
+							expect(applyPatches(base, patches)).toEqual(result)
+							expect(applyPatches(result, inverse)).toEqual(base)
+						})
+
+						test("negative start with a deleteCount", () => {
+							const base = createBase()
+							const result = produce(base, draft => {
+								draft.items.splice(-1, 1, {copy: draft.items[0]})
+							})
+							expect(result.items).toEqual([{a: 1}, {a: 2}, {copy: {a: 1}}])
+						})
+
+						test("duplicating an item with a negative start", () => {
+							const base = {items: [{a: {x: 1}}, {a: {x: 2}}, {a: {x: 3}}]}
+							const result = produce(base, draft => {
+								draft.items.splice(-1, 0, {...draft.items[0]})
+							})
+							expect(result.items).toEqual([
+								{a: {x: 1}},
+								{a: {x: 2}},
+								{a: {x: 1}},
+								{a: {x: 3}}
+							])
+						})
+					})
 				})
 
 				describe("combined operations", () => {
@@ -713,6 +892,91 @@ function runBaseTest(
 						expect(result.items[0].value).toBe(25)
 						expect(result.items[1].id).toBe(1)
 						expect(result.items[1].value).toBe(15)
+					})
+				})
+
+				describe("patches for elements moved by shifting or reordering", () => {
+					const createBase = () => ({
+						arr: [
+							{id: 1, a: 1, meta: {n: 1}},
+							{id: 2, a: 2, meta: {n: 2}},
+							{id: 3, a: 3, meta: {n: 3}}
+						]
+					})
+					const added = {id: 9, a: 9, meta: {n: 9}}
+
+					// Only the first four failed before: they write to an element that was
+					// shifted to an index at or past the base length. The rest are guards.
+					test.each([
+						[
+							"unshift, write to an element moved past the base length",
+							d => {
+								d.arr.unshift({...added})
+								d.arr[3].a = 99
+							}
+						],
+						[
+							"unshift, write to a nested object of an element moved past the base length",
+							d => {
+								d.arr.unshift({...added})
+								d.arr[3].meta.n = 99
+							}
+						],
+						[
+							"unshift of two items, write to the last element",
+							d => {
+								d.arr.unshift({...added}, {...added, id: 10})
+								d.arr[4].a = 99
+							}
+						],
+						[
+							"splice insert, write to an element moved past the base length",
+							d => {
+								d.arr.splice(1, 0, {...added})
+								d.arr[3].a = 99
+							}
+						],
+						[
+							"unshift, write to an element that stays within the base length",
+							d => {
+								d.arr.unshift({...added})
+								d.arr[1].a = 99
+							}
+						],
+						[
+							"shift, write to a shifted element",
+							d => {
+								d.arr.shift()
+								d.arr[1].a = 99
+							}
+						],
+						[
+							"reverse, write to a relocated element",
+							d => {
+								d.arr.reverse()
+								d.arr[0].a = 99
+							}
+						],
+						[
+							"push, write to the pushed item",
+							d => {
+								d.arr.push({...added})
+								d.arr[3].a = 99
+							}
+						],
+						[
+							"write, then unshift",
+							d => {
+								d.arr[2].a = 99
+								d.arr.unshift({...added})
+							}
+						]
+					])("%s", (_title, recipe) => {
+						const base = createBase()
+						const [result, patches, inverse] = produceWithPatches(base, recipe)
+						expect(base).toEqual(createBase())
+						expect(applyPatches(base, patches)).toEqual(result)
+						expect(applyPatches(result, inverse)).toEqual(base)
 					})
 				})
 
@@ -1910,6 +2174,54 @@ function runBaseTest(
 					})
 				})
 
+				describe("array search iteration bounds", () => {
+					test("find ignores matches appended by the predicate", () => {
+						const base = [1, 2]
+						const result = produce(base, draft => {
+							draft.push(3)
+							const found = draft.find(value => {
+								if (value === 1) draft.push(4)
+								return value === 4
+							})
+							expect(found).toBeUndefined()
+						})
+						expect(result).toEqual([1, 2, 3, 4])
+						expect(base).toEqual([1, 2])
+					})
+
+					test.each(["find", "findLast"])(
+						"%s visits its original range after the predicate shrinks the array",
+						method => {
+							const base = [1, 2]
+							const visited = []
+							const result = produce(base, draft => {
+								draft.push(3)
+								const found = draft[method]((value, index) => {
+									visited.push([value, index])
+									draft.length = 1
+									return false
+								})
+								expect(found).toBeUndefined()
+							})
+							expect(visited).toEqual(
+								method === "find"
+									? [
+											[1, 0],
+											[undefined, 1],
+											[undefined, 2]
+										]
+									: [
+											[3, 2],
+											[undefined, 1],
+											[1, 0]
+										]
+							)
+							expect(result).toEqual([1])
+							expect(base).toEqual([1, 2])
+						}
+					)
+				})
+
 				describe("comparison: filter vs concat behavior", () => {
 					test("filter returns drafts that can affect original", () => {
 						const base = {
@@ -2315,6 +2627,46 @@ function runBaseTest(
 				expect(result).not.toBe(base)
 				expect(result.get("first").a).toEqual(100)
 				expect(result.get("second").a).toEqual(100)
+			})
+
+			it("visits added entries and skips deleted entries during forEach", () => {
+				const base = new Map([
+					["first", 1],
+					["second", 2]
+				])
+				const seen = []
+				produce(base, draft => {
+					draft.forEach((value, key) => {
+						seen.push([key, value])
+						if (key === "first") {
+							draft.delete("second")
+							draft.set("third", 3)
+						}
+					})
+				})
+				expect(seen).toEqual([
+					["first", 1],
+					["third", 3]
+				])
+			})
+
+			it.each([
+				["keys", ["third"]],
+				["values", [3]],
+				["entries", [["third", 3]]],
+				[Symbol.iterator, [["third", 3]]]
+			])("keeps %s iterators live across mutations", (method, expected) => {
+				const base = new Map([
+					["first", 1],
+					["second", 2]
+				])
+				produce(base, draft => {
+					const iterator = draft[method]()
+					iterator.next()
+					draft.delete("second")
+					draft.set("third", 3)
+					expect([...iterator]).toEqual(expected)
+				})
 			})
 
 			it("can assign by key", () => {
@@ -3415,13 +3767,13 @@ function runBaseTest(
 
 		it("'this' should not be bound anymore - 1", () => {
 			const base = {x: 3}
-			const next1 = produce(base, function() {
+			const next1 = produce(base, function () {
 				expect(this).toBe(undefined)
 			})
 		})
 
 		it("'this' should not be bound anymore - 2", () => {
-			const incrementor = produce(function() {
+			const incrementor = produce(function () {
 				expect(this).toBe(undefined)
 			})
 			incrementor()
@@ -3430,7 +3782,7 @@ function runBaseTest(
 		it("should be possible to use dynamic bound this", () => {
 			const world = {
 				counter: {count: 1},
-				inc: produce(function(draft) {
+				inc: produce(function (draft) {
 					expect(this).toBe(world)
 					draft.counter.count = this.counter.count + 1
 				})

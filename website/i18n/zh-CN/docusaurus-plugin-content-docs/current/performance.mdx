@@ -51,7 +51,7 @@ title: Immer 性能
 	</a>
 </details>
 
-这是一个关于 Immer 性能的 [简单 benchmark](https://github.com/immerjs/immer/blob/main/__performance_tests__/todo.js) 。该测试需要 50,000 个待办事项并更新其中的 5,000 个。 _Freeze_ 表示状态树在生成后已被冻结。这是一种开发最佳实践，因为它可以防止开发人员意外修改状态树。
+这是一个关于 Immer 性能的 [简单 benchmark](https://github.com/immerjs/immer/blob/main/__performance_tests__/todo.mjs) 。该测试需要 50,000 个待办事项并更新其中的 5,000 个。 _Freeze_ 表示状态树在生成后已被冻结。这是一种开发最佳实践，因为它可以防止开发人员意外修改状态树。
 
 上面的数字没有反映一些东西，但实际上，Immer 有时比手写的 reducer _快_ 得多。这样做的原因是，Immer 会检测“无操作”状态变化，如果实际上没有任何变化，则返回原始状态，这可以避免很多重新渲染。众所周知，只需应用 immer 即可解决关键性能问题。
 
@@ -66,7 +66,31 @@ title: Immer 性能
 - 生成 patches 不会显著减慢 immer
 - ES5 后备实现的速度大约比代理实现慢两倍，在某些情况下更糟。
 
-## 性能提示
+## 性能提示 {#performance-tips}
+
+### 启用数组方法插件
+
+如果应用在 producer 中大量遍历数组，可以启用[数组方法插件](./array-methods.md)：
+
+```javascript
+import {enableArrayMethods} from "immer"
+enableArrayMethods()
+```
+
+该插件通过避免在遍历时为每个元素创建代理，优化 `filter`、`find`、`some`、`every` 和 `slice` 等数组操作。不启用插件时，遍历包含 1000 个元素的数组会创建 1000 多个代理。启用插件后，回调函数接收原始值，插件仅在需要跟踪变更时创建代理。
+
+### 使用宽松遍历以获得更好的性能
+
+默认情况下，Immer 使用宽松遍历，只处理可枚举的字符串属性。这比包含 symbol 和不可枚举属性的严格遍历更快。对于大多数用例，默认设置就是最佳选择：
+
+```javascript
+import {setUseStrictIteration} from "immer"
+
+// 默认值：false（使用宽松遍历以获得更好的性能）
+setUseStrictIteration(false)
+```
+
+只有确实需要处理 symbol 或不可枚举属性时，才启用严格遍历。
 
 ### 预冻结数据
 
@@ -82,4 +106,4 @@ Immer 会将您在 draft 中读取的任何内容也递归地转换为 draft。�
 
 ### 将 produce 拉到尽可能远的地方
 
-始终尝试将 produce “向上”拉动，例如 `for (let x of y) produce(base, d => d.push(x))` 比 `produce(base, d => { for (let x of y) ) d.push(x)})` 慢得多
+始终尝试将 produce “向上”拉动，例如 `for (let x of y) produce(base, d => d.push(x))` 比 `produce(base, d => { for (let x of y) d.push(x)})` 慢得多

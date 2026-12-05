@@ -21,12 +21,13 @@ import {
 	prepareCopy,
 	getFinalValue,
 	getValue,
-	ProxyArrayState
+	ProxyArrayState,
+	getArchtype
 } from "../internal"
 
 export function processResult(result: any, scope: ImmerScope) {
 	scope.unfinalizedDrafts_ = scope.drafts_.length
-	const baseDraft = scope.drafts_![0]
+	const baseDraft = scope.drafts_![0].draft_
 	const isReplaced = result !== undefined && result !== baseDraft
 
 	if (isReplaced) {
@@ -51,7 +52,10 @@ export function processResult(result: any, scope: ImmerScope) {
 		result = finalize(scope, baseDraft)
 	}
 
-	maybeFreeze(scope, result, true)
+	if (shouldAutoFreeze(scope)) {
+		freezeDraftCopies(scope)
+		freeze(result, true)
+	}
 
 	revokeScope(scope)
 	if (scope.patches_) {
@@ -66,8 +70,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 
 	const state: ImmerState = value[DRAFT_STATE]
 	if (!state) {
-		const finalValue = handleValue(value, rootScope.handledSet_, rootScope)
-		return finalValue
+		return handleValue(value, rootScope)
 	}
 
 	// Never finalize drafts owned by another scope
@@ -97,11 +100,69 @@ function finalize(rootScope: ImmerScope, value: any) {
 	return state.copy_
 }
 
-function maybeFreeze(scope: ImmerScope, value: any, deep = false) {
-	// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
-	if (!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_) {
-		freeze(value, deep)
+// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
+let shouldAutoFreeze = (scope: ImmerScope) =>
+	!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_
+
+// Freezes the copy of every modified draft once all finalization callbacks have run.
+// Drafts are visited children first, so a copy is shallow-frozen and only the
+// values written into it are deep-frozen. Values that came from a frozen base are
+// already frozen, so the walk never descends into unchanged subtrees.
+function freezeDraftCopies(scope: ImmerScope) {
+	const drafts = scope.drafts_
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		const {copy_} = state
+		if (!state.modified_ || !copy_ || isFrozen(copy_)) continue
+		if (!isFrozen(state.base_) || state.type_ === ArchType.Set) {
+			freeze(copy_, true)
+			continue
+		}
+		const {assigned_} = state
+		if (
+			state.type_ === ArchType.Array &&
+			(state as ProxyArrayState).allIndicesReassigned_
+		) {
+			// After a reordering array method, the assigned keys no longer match the values
+			if (hasAssignedIndex(assigned_!)) {
+				freeze(copy_, true)
+				continue
+			}
+		} else if (assigned_) {
+			assigned_.forEach((isAssigned, key) => {
+				if (isAssigned && isWalkedByFreeze(state, copy_, key))
+					freeze(get(copy_, key, state.type_), true)
+			})
+		}
+		freeze(copy_)
 	}
+}
+
+function hasAssignedIndex(assigned: Map<unknown, boolean>) {
+	for (const [key, isAssigned] of assigned) {
+		if (isAssigned && key !== "length") return true
+	}
+	return false
+}
+
+// Matches the keys that a deep `freeze` visits
+function isWalkedByFreeze(state: ImmerState, copy: object, key: unknown) {
+	switch (state.type_) {
+		case ArchType.Map:
+			return true
+		case ArchType.Array:
+			return isArrayIndex(key as string | number)
+		default:
+			return (
+				typeof key === "string" &&
+				Object.prototype.propertyIsEnumerable.call(copy, key)
+			)
+	}
+}
+
+function isArrayIndex(key: string | number) {
+	const index = +key
+	return index >>> 0 === index && "" + index === "" + key
 }
 
 function markStateFinalized(state: ImmerState) {
@@ -244,7 +305,7 @@ export function handleCrossReference(
 			if (target.type_ === ArchType.Set) {
 				if (targetCopy.has(value)) {
 					// Process the value to replace any nested drafts
-					handleValue(value, scope_.handledSet_, scope_)
+					handleValue(value, scope_)
 				}
 			} else {
 				// Maps/objects
@@ -257,11 +318,7 @@ export function handleCrossReference(
 					) {
 						// This might be a non-draft value that has drafts
 						// inside. We do need to recurse here to handle those.
-						handleValue(
-							get(target.copy_, key, target.type_),
-							scope_.handledSet_,
-							scope_
-						)
+						handleValue(get(target.copy_, key, target.type_), scope_)
 					}
 				}
 			}
@@ -269,11 +326,7 @@ export function handleCrossReference(
 	}
 }
 
-export function handleValue(
-	target: any,
-	handledSet: Set<any>,
-	rootScope: ImmerScope
-) {
+export function handleValue(target: any, rootScope: ImmerScope) {
 	if (!rootScope.immer_.autoFreeze_ && rootScope.unfinalizedDrafts_ < 1) {
 		// optimization: if an object is not a draft, and we don't have to
 		// deepfreeze everything, and we are sure that no drafts are left in the remaining object
@@ -282,6 +335,8 @@ export function handleValue(
 		// See add-data.js perf test
 		return target
 	}
+
+	const handledSet = (rootScope.handledSet_ ??= new Set())
 
 	// Skip if already handled, frozen, or not draftable
 	if (
@@ -295,24 +350,44 @@ export function handleValue(
 
 	handledSet.add(target)
 
+	// Rebuild Sets from a snapshot so replaced drafts do not remain in the Set
+	// and insertion order is preserved when finalized values are added.
+	const targetType = getArchtype(target)
+	const entries = targetType === ArchType.Set ? new Set(target) : target
+	if (targetType === ArchType.Set) target.clear()
+
 	// Process ALL properties/entries
-	each(target, (key, value) => {
-		if (isDraft(value)) {
-			const state: ImmerState = value[DRAFT_STATE]
-			if (isSameScope(state, rootScope)) {
-				// Replace draft with finalized value
+	each(
+		entries,
+		(key, value) => {
+			if (
+				value === null ||
+				(typeof value !== "object" && typeof value !== "function")
+			) {
+				if (targetType === ArchType.Set) target.add(value)
+			} else if (isDraft(value)) {
+				const state: ImmerState = value[DRAFT_STATE]
+				if (isSameScope(state, rootScope)) {
+					// Replace draft with finalized value
 
-				const updatedValue = getFinalValue(state)
+					const updatedValue = getFinalValue(state)
 
-				set(target, key, updatedValue, target.type_)
+					set(target, key, updatedValue, targetType)
 
-				markStateFinalized(state)
+					markStateFinalized(state)
+				} else if (targetType === ArchType.Set) {
+					target.add(value)
+				}
+			} else {
+				if (isDraftable(value)) {
+					// Recursively handle nested values
+					handleValue(value, rootScope)
+				}
+				if (targetType === ArchType.Set) target.add(value)
 			}
-		} else if (isDraftable(value)) {
-			// Recursively handle nested values
-			handleValue(value, handledSet, rootScope)
-		}
-	})
+		},
+		rootScope.immer_.shouldUseStrictIteration()
+	)
 
 	return target
 }

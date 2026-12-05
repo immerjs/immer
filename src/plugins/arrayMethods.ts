@@ -193,7 +193,6 @@ export function enableArrayMethods() {
 
 	function markAllIndicesReassigned(state: ProxyArrayState) {
 		state.allIndicesReassigned_ = true
-		state.baseRefs_ = new Set(state.base_)
 	}
 
 	function normalizeSliceIndex(index: number, length: number): number {
@@ -377,6 +376,9 @@ export function enableArrayMethods() {
 						}
 
 						prepareCopy(state)
+						// The start index must be resolved against the length the array
+						// had before the splice, like the native method does
+						const lengthBefore = state.copy_!.length
 						const res = state.copy_!.splice(
 							...(args as [number, number, ...any[]])
 						)
@@ -392,10 +394,7 @@ export function enableArrayMethods() {
 						markAllIndicesReassigned(state)
 						// Handle cross-references for inserted values (args from index 2+)
 						if (insertCount > 0) {
-							const startIndex = normalizeSliceIndex(
-								args[0] ?? 0,
-								state.copy_!.length
-							)
+							const startIndex = normalizeSliceIndex(args[0] ?? 0, lengthBefore)
 							handleInsertedValues(state, startIndex, args.slice(2))
 						}
 						return res
@@ -451,7 +450,8 @@ export function enableArrayMethods() {
 			const result: any[] = []
 
 			// First pass: call predicate on base values to determine which items pass
-			for (let i = 0; i < source.length; i++) {
+			const length = source.length
+			for (let i = 0; i < length; i++) {
 				if (predicate.call(thisArg, source[i], i, source)) {
 					// Only create draft for items that passed the predicate
 					result.push(state.draft_[i])
@@ -464,11 +464,12 @@ export function enableArrayMethods() {
 		if (FIND_METHODS.has(method)) {
 			const predicate = args[0]
 			const thisArg = args[1]
+			const length = source.length
 			const isForward = method === "find"
 			const step = isForward ? 1 : -1
-			const start = isForward ? 0 : source.length - 1
+			const start = isForward ? 0 : length - 1
 
-			for (let i = start; i >= 0 && i < source.length; i += step) {
+			for (let i = start; i >= 0 && i < length; i += step) {
 				if (predicate.call(thisArg, source[i], i, source)) {
 					return state.draft_[i]
 				}
