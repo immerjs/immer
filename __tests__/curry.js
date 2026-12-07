@@ -97,4 +97,40 @@ function runTests(name) {
 			]
 		])
 	})
+
+	it("support an initial state for curried produceWithPatches", () => {
+		const increment = produceWithPatches(
+			(draft, delta = 1) => {
+				draft.x += delta
+			},
+			{x: 1}
+		)
+
+		expect(increment()).toEqual([
+			{x: 2},
+			[{op: "replace", path: ["x"], value: 2}],
+			[{op: "replace", path: ["x"], value: 1}]
+		])
+		expect(increment(undefined, 3)[0]).toEqual({x: 4})
+		expect(increment({x: 5}, 2)[0]).toEqual({x: 7})
+	})
+
+	it("passes the receiver to the recipe of a curried produceWithPatches", () => {
+		const increment = produceWithPatches(
+			function (draft, delta) {
+				draft.x += this.increment * delta
+			},
+			{x: 1}
+		)
+
+		const [next, patches, inversePatches] = increment.call(
+			{increment: 2},
+			{x: 1},
+			3
+		)
+		expect(next).toEqual({x: 7})
+		expect(patches).toEqual([{op: "replace", path: ["x"], value: 7}])
+		expect(inversePatches).toEqual([{op: "replace", path: ["x"], value: 1}])
+		expect(increment.call({increment: 1}, undefined, 2)[0]).toEqual({x: 3})
+	})
 }
