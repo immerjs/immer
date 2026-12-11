@@ -104,6 +104,8 @@ export function createProxyProxy<T extends Objectish>(
 	return [proxy as any, state]
 }
 
+const hasOwn = Object.prototype.hasOwnProperty
+
 /**
  * Object drafts
  */
@@ -123,12 +125,17 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		}
 
 		const source = latest(state)
-		if (!has(source, prop, state.type_)) {
+		if (!hasOwn.call(source, prop)) {
 			// non-existing or non-own property...
 			return readPropFromProto(state, source, prop)
 		}
 		const value = source[prop]
-		if (state.finalized_ || !isDraftable(value)) {
+		if (
+			state.finalized_ ||
+			value === null ||
+			(typeof value !== "object" && typeof value !== "function") ||
+			!isDraftable(value)
+		) {
 			return value
 		}
 
@@ -171,7 +178,11 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		prop: string /* strictly not, but helps TS */,
 		value
 	) {
-		const desc = getDescriptorFromProto(latest(state), prop)
+		// An own property shadows any setter on the prototype chain
+		const source = latest(state)
+		const desc = hasOwn.call(source, prop)
+			? undefined
+			: getDescriptorFromProto(source, prop)
 		if (desc?.set) {
 			// special case: if this write is captured by a setter, we have
 			// to trigger it with the correct context
@@ -259,16 +270,27 @@ export const objectTraps: ProxyHandler<ProxyState> = {
  * Array drafts
  */
 
-const arrayTraps: ProxyHandler<[ProxyArrayState]> = {}
-// Use `for..in` instead of `each` to work around a weird
-// prod test suite issue
-for (let key in objectTraps) {
-	let fn = objectTraps[key as keyof typeof objectTraps] as Function
-	// @ts-ignore
-	arrayTraps[key] = function () {
-		const args = arguments
-		args[0] = args[0][0]
-		return fn.apply(this, args)
+const arrayTraps: ProxyHandler<[ProxyArrayState]> = {
+	get(state, prop, receiver) {
+		return objectTraps.get!(state[0], prop, receiver)
+	},
+	has(state, prop) {
+		return prop in latest(state[0])
+	},
+	ownKeys(state) {
+		return Reflect.ownKeys(latest(state[0]))
+	},
+	getOwnPropertyDescriptor(state, prop) {
+		return objectTraps.getOwnPropertyDescriptor!(state[0], prop)
+	},
+	defineProperty() {
+		die(11)
+	},
+	getPrototypeOf(state) {
+		return getPrototypeOf(state[0].base_)
+	},
+	setPrototypeOf() {
+		die(12)
 	}
 }
 arrayTraps.deleteProperty = function (state, prop) {
@@ -315,7 +337,10 @@ function isRelocatedBaseRef(state: ImmerState, prop: PropertyKey, value: any) {
 	) {
 		return false
 	}
-	return (state as ProxyArrayState).baseRefs_!.has(value)
+	// Built on first use: most producers never read an element after a
+	// reordering call, and building the set is O(n)
+	const arrayState = state as ProxyArrayState
+	return (arrayState.baseRefs_ ??= new Set(arrayState.base_)).has(value)
 }
 
 function readPropFromProto(state: ImmerState, source: any, prop: PropertyKey) {
