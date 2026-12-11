@@ -294,6 +294,11 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 			clear: dontMutateMethodOverride,
 			delete: dontMutateMethodOverride
 		})
+		if (isMap(obj))
+			O.defineProperties(obj, {
+				getOrInsert: dontMutateMethodOverride,
+				getOrInsertComputed: dontMutateMethodOverride
+			})
 	}
 	O.freeze(obj)
 	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
