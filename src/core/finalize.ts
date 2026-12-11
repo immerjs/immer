@@ -374,7 +374,11 @@ export function handleValue(target: any, rootScope: ImmerScope) {
 
 					set(target, key, updatedValue, targetType)
 
-					markStateFinalized(state)
+					// Let the parent callback emit patches at the original path.
+					// Count repeated references to the same draft only once.
+					if ((!rootScope.patches_ || !state.modified_) && !state.finalized_) {
+						markStateFinalized(state)
+					}
 				} else if (targetType === ArchType.Set) {
 					target.add(value)
 				}
