@@ -5,12 +5,5 @@
  * browser, so reading `process.env.NODE_ENV` there throws a ReferenceError at
  * import time. Treat that case as non-production.
  */
-export function detectProduction(): boolean {
-	try {
-		return process.env.NODE_ENV === "production"
-	} catch {
-		return false
-	}
-}
-
-export const IS_PRODUCTION = /*#__PURE__*/ detectProduction()
+export const IS_PRODUCTION =
+	typeof process !== "undefined" && process.env?.NODE_ENV === "production"

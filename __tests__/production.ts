@@ -1,26 +1,31 @@
-import {expect, test} from "vitest"
-import {detectProduction} from "../src/utils/production"
+import {afterEach, expect, test, vi} from "vitest"
 
-test("detectProduction reads NODE_ENV", () => {
-	const original = process.env.NODE_ENV
-	try {
-		process.env.NODE_ENV = "production"
-		expect(detectProduction()).toBe(true)
-		process.env.NODE_ENV = "development"
-		expect(detectProduction()).toBe(false)
-	} finally {
-		process.env.NODE_ENV = original
+const nodeProcess = (globalThis as any).process
+const originalNodeEnv = nodeProcess.env.NODE_ENV
+
+afterEach(() => {
+	if (originalNodeEnv === undefined) {
+		delete nodeProcess.env.NODE_ENV
+	} else {
+		nodeProcess.env.NODE_ENV = originalNodeEnv
 	}
+	;(globalThis as any).process = nodeProcess
+	vi.resetModules()
 })
 
-test("detectProduction is false when there is no process global", () => {
-	const original = (globalThis as any).process
+async function importIsProduction() {
+	vi.resetModules()
+	return (await import("../src/utils/production")).IS_PRODUCTION
+}
+
+test("IS_PRODUCTION reads NODE_ENV", async () => {
+	nodeProcess.env.NODE_ENV = "production"
+	expect(await importIsProduction()).toBe(true)
+	nodeProcess.env.NODE_ENV = "development"
+	expect(await importIsProduction()).toBe(false)
+})
+
+test("IS_PRODUCTION is false when there is no process global", async () => {
 	delete (globalThis as any).process
-	let result: boolean
-	try {
-		result = detectProduction()
-	} finally {
-		;(globalThis as any).process = original
-	}
-	expect(result).toBe(false)
+	expect(await importIsProduction()).toBe(false)
 })
