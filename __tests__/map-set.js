@@ -23,7 +23,7 @@ runBaseTest("proxy (autofreeze)", true, true)
 runBaseTest("proxy (autofreeze)(patch listener)", true, true, true)
 
 function runBaseTest(name, autoFreeze, useListener) {
-	const listener = useListener ? function() {} : undefined
+	const listener = useListener ? function () {} : undefined
 	const {produce, produceWithPatches} = createPatchedImmer({
 		autoFreeze
 	})
@@ -34,7 +34,7 @@ function runBaseTest(name, autoFreeze, useListener) {
 		const immer = new Immer(options)
 
 		const {produce} = immer
-		immer.produce = function(...args) {
+		immer.produce = function (...args) {
 			return typeof args[1] === "function" && args.length < 3
 				? produce(...args, listener)
 				: produce(...args)
@@ -363,6 +363,55 @@ function runBaseTest(name, autoFreeze, useListener) {
 		})
 	})
 	describe("set issues " + name, () => {
+		it("uses the current draft contents for native Set operations", () => {
+			const base = new Set(["a", "b"])
+			const other = new Set(["b", "c"])
+			const next = produce(base, draft => draft.union(other))
+			expect([...next]).toEqual(["a", "b", "c"])
+
+			produce(base, draft => {
+				draft.delete("b")
+				draft.add("c")
+				expect([...draft.intersection(other)]).toEqual(["c"])
+				expect([...draft.difference(other)]).toEqual(["a"])
+				expect([...draft.symmetricDifference(other)]).toEqual(["a", "b"])
+				expect(draft.isSubsetOf(other)).toBe(false)
+				expect(draft.isSupersetOf(new Set(["c"]))).toBe(true)
+				expect(draft.isDisjointFrom(other)).toBe(false)
+			})
+		})
+
+		it("matches original Set members but exposes their drafts", () => {
+			const item = {id: 1}
+			const base = new Set([item])
+			const other = new Set([item])
+			const next = produce(base, draft => {
+				expect(draft.isDisjointFrom(other)).toBe(false)
+				const [shared] = draft.intersection(other)
+				expect(shared).toBe([...draft][0])
+				expect(draft.isSubsetOf(new Set([shared]))).toBe(true)
+				expect(draft.union(other).size).toBe(1)
+				shared.id = 2
+			})
+			expect([...next]).toEqual([{id: 2}])
+			expect(item.id).toBe(1)
+		})
+
+		it("matches set-like operands keyed by a draft or its original", () => {
+			const item = {id: 1}
+			produce(new Set([item]), draft => {
+				const members = new Set(draft)
+				const other = {
+					size: members.size,
+					has: key => members.has(key),
+					keys: () => members.keys()
+				}
+				expect(draft.isSubsetOf(other)).toBe(true)
+				expect(draft.intersection(other).size).toBe(1)
+				expect(draft.difference(new Map([[item, true]])).size).toBe(0)
+			})
+		})
+
 		test("#819.A - maintains order when adding", () => {
 			const objs = [
 				"a",
