@@ -349,16 +349,25 @@ export function enableMapSet() {
 
 	// Native methods may either look up our values or iterate the other set's keys.
 	function setOperand(state: SetState, other: any) {
-		if (!state.drafts_.size || !other) return other
-		const {size, has, keys} = other
-		if (typeof has !== "function" || typeof keys !== "function") return other
+		if (!other || (typeof other !== "object" && typeof other !== "function"))
+			return other
+		const otherDraft = getProxyDraft(other)
+		const otherSet =
+			otherDraft?.type_ === ArchType.Set ? (otherDraft as SetState) : undefined
+		if (!state.drafts_.size && !otherSet) return other
+		const size = +other.size
+		if (Number.isNaN(size) || size <= -1) return {size}
+		const has = other.has
+		if (typeof has !== "function") return {size, has}
+		const keys = other.keys
+		if (typeof keys !== "function") return {size, has, keys}
 
 		return {
 			size,
 			has(value: any) {
 				if (has.call(other, value)) return true
 				const draft = getProxyDraft(value)
-				return (
+				return !!(
 					draft &&
 					state.drafts_.get(draft.base_) === value &&
 					has.call(other, draft.base_)
@@ -366,9 +375,25 @@ export function enableMapSet() {
 			},
 			*keys() {
 				for (const key of {[Symbol.iterator]: () => keys.call(other)}) {
-					const base = getProxyDraft(key)?.base_ ?? key
+					if (state.copy_!.has(key)) {
+						yield key
+						continue
+					}
+					let base = key
+					if (otherSet) {
+						const keyDraft = getProxyDraft(key)
+						if (keyDraft && otherSet.drafts_.get(keyDraft.base_) === key) {
+							base = keyDraft.base_
+						}
+					}
 					const draft = state.drafts_.get(base)
-					yield draft && state.copy_!.has(draft) ? draft : key
+					if (draft && state.copy_!.has(draft)) {
+						yield draft
+					} else if (base !== key && state.copy_!.has(base)) {
+						yield base
+					} else {
+						yield key
+					}
 				}
 			}
 		}
