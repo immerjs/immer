@@ -47,65 +47,66 @@ export function enablePatches() {
 		)
 	}
 
-	function getPath(state: ImmerState, path: PatchPath = []): PatchPath | null {
-		// Step 1: Check if state has a stored key
-		if (state.key_ !== undefined) {
-			// Step 2: Validate the key is still valid in parent
+	function getPath(target: ImmerState, path: PatchPath = []): PatchPath | null {
+		let state = target
+		while (true) {
+			// Step 1: Check if state has a stored key
+			if (state.key_ !== undefined) {
+				// Step 2: Validate the key is still valid in parent
 
-			const parentCopy = state.parent_!.copy_ ?? state.parent_!.base_
-			const proxyDraft = getProxyDraft(get(parentCopy, state.key_!))
-			const valueAtKey = get(parentCopy, state.key_!)
+				const parentCopy = state.parent_!.copy_ ?? state.parent_!.base_
+				const proxyDraft = getProxyDraft(get(parentCopy, state.key_!))
+				const valueAtKey = get(parentCopy, state.key_!)
 
-			if (valueAtKey === undefined) {
-				return null
+				if (valueAtKey === undefined) {
+					return null
+				}
+
+				// Check if the value at the key is still related to this draft
+				// It should be either the draft itself or the copy. The base means the
+				// original value was written back, which discards this draft's changes
+				if (valueAtKey !== state.draft_ && valueAtKey !== state.copy_) {
+					return null // Value was replaced with something else
+				}
+				if (proxyDraft != null && proxyDraft.base_ !== state.base_) {
+					return null // Different draft
+				}
+
+				// Step 3: Handle Set case specially
+				const isSet = state.parent_!.type_ === ArchType.Set
+				let key: string | number
+
+				if (isSet) {
+					// For Sets, find the index in the drafts_ map
+					const setParent = state.parent_ as SetState
+					key = Array.from(setParent.drafts_.keys()).indexOf(state.key_)
+				} else {
+					key = state.key_ as string | number
+				}
+
+				// Step 4: Validate key still exists in parent
+				if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
+					return null // Key deleted
+				}
+
+				// Once an array's elements have been shifted or reordered, a child's index
+				// no longer matches its position in the base. The array generates a patch
+				// for every index that changed (carrying the finalized child), so a nested
+				// patch at the child's new index is redundant and, for an index past the
+				// base length, points at a path that does not exist yet when it is applied.
+				if (
+					state.parent_!.type_ === ArchType.Array &&
+					(state.parent_ as ProxyArrayState).allIndicesReassigned_
+				) {
+					return null
+				}
+
+				// Step 5: Add key to path
+				path.push(key)
 			}
 
-			// Check if the value at the key is still related to this draft
-			// It should be either the draft itself or the copy. The base means the
-			// original value was written back, which discards this draft's changes
-			if (valueAtKey !== state.draft_ && valueAtKey !== state.copy_) {
-				return null // Value was replaced with something else
-			}
-			if (proxyDraft != null && proxyDraft.base_ !== state.base_) {
-				return null // Different draft
-			}
-
-			// Step 3: Handle Set case specially
-			const isSet = state.parent_!.type_ === ArchType.Set
-			let key: string | number
-
-			if (isSet) {
-				// For Sets, find the index in the drafts_ map
-				const setParent = state.parent_ as SetState
-				key = Array.from(setParent.drafts_.keys()).indexOf(state.key_)
-			} else {
-				key = state.key_ as string | number
-			}
-
-			// Step 4: Validate key still exists in parent
-			if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
-				return null // Key deleted
-			}
-
-			// Once an array's elements have been shifted or reordered, a child's index
-			// no longer matches its position in the base. The array generates a patch
-			// for every index that changed (carrying the finalized child), so a nested
-			// patch at the child's new index is redundant and, for an index past the
-			// base length, points at a path that does not exist yet when it is applied.
-			if (
-				state.parent_!.type_ === ArchType.Array &&
-				(state.parent_ as ProxyArrayState).allIndicesReassigned_
-			) {
-				return null
-			}
-
-			// Step 5: Add key to path
-			path.push(key)
-		}
-
-		// Step 6: Recurse to parent if exists
-		if (state.parent_) {
-			return getPath(state.parent_, path)
+			if (!state.parent_) break
+			state = state.parent_
 		}
 
 		// Step 7: At root - reverse path and validate

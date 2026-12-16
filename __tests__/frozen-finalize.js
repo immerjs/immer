@@ -298,6 +298,27 @@ function runTests(name) {
 			expectDeepFrozen(next)
 		})
 
+		it("deep freezes unmodified drafts moved into new objects", () => {
+			const mk = () => ({current: {deep: {x: 1}}, other: {y: 1}})
+			const returned = produce(mk(), draft => ({old: draft.current}))
+			expectDeepFrozen(returned)
+			const reassigned = produce(mk(), draft => {
+				draft.wrapper = {old: draft.current}
+				draft.current = {z: 1}
+			})
+			expectDeepFrozen(reassigned)
+			const deleted = produce(mk(), draft => {
+				draft.other.w = {old: draft.current}
+				delete draft.current
+			})
+			expectDeepFrozen(deleted)
+			const inMap = produce({current: {deep: {x: 1}}, m: new Map()}, draft => {
+				draft.m.set("k", {old: draft.current})
+				delete draft.current
+			})
+			expectDeepFrozen(inMap)
+		})
+
 		it("does not freeze symbol keyed values", () => {
 			const base = createFrozenBase()
 			const symbol = Symbol("test")

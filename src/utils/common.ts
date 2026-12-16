@@ -286,7 +286,42 @@ export function shallowCopy(base: any, strict: StrictMode) {
  */
 export function freeze<T>(obj: T, deep?: boolean): T
 export function freeze<T>(obj: any, deep: boolean = false): T {
-	if (isFrozen(obj) || isDraft(obj) || !isDraftable(obj)) return obj
+	if (!freezeShallow(obj) || !deep) return obj
+	// Iterative so deeply nested data cannot overflow the call stack.
+	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
+	const stack: any[] = [obj]
+	while (stack.length) {
+		const cur = stack.pop()
+		const type = getArchtype(cur)
+		if (type < ArchType.Map) {
+			const keys = type === ArchType.Object ? O.keys(cur) : undefined
+			const length = keys ? keys.length : cur.length
+			for (let i = 0; i < length; i++) {
+				const value = cur[keys ? keys[i] : i]
+				if (
+					value !== null &&
+					(typeof value === "object" || typeof value === "function") &&
+					freezeShallow(value)
+				)
+					stack.push(value)
+			}
+		} else {
+			cur.forEach((value: unknown) => {
+				if (
+					value !== null &&
+					(typeof value === "object" || typeof value === "function") &&
+					freezeShallow(value)
+				)
+					stack.push(value)
+			})
+		}
+	}
+	return obj
+}
+
+// Freezes one object; returns false if it was skipped.
+function freezeShallow(obj: any): boolean {
+	if (isFrozen(obj) || isDraft(obj) || !isDraftable(obj)) return false
 	if (getArchtype(obj) > 1 /* Map or Set */) {
 		O.defineProperties(obj, {
 			set: dontMutateMethodOverride,
@@ -296,17 +331,7 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 		})
 	}
 	O.freeze(obj)
-	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
-	if (deep) each(obj, freezeChild, false)
-	return obj
-}
-
-function freezeChild(_key: unknown, value: unknown) {
-	if (
-		value !== null &&
-		(typeof value === "object" || typeof value === "function")
-	)
-		freeze(value, true)
+	return true
 }
 
 function dontMutateFrozenCollections() {
