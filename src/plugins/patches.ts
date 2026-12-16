@@ -195,34 +195,44 @@ export function enablePatches() {
 			;[patches, inversePatches] = [inversePatches, patches]
 		}
 
-		const allReassigned = state.allIndicesReassigned_ === true
-
-		// Process replaced indices.
-		for (let i = 0; i < base_.length; i++) {
+		const baseLength = base_.length
+		const pushReplace = (i: number) => {
 			const copiedItem = copy_[i]
 			const baseItem = base_[i]
-
-			const isAssigned = allReassigned || assigned_?.get(i.toString())
-			if (isAssigned && copiedItem !== baseItem) {
-				const childState = copiedItem?.[DRAFT_STATE]
-				if (childState && childState.modified_) {
-					// Skip - let the child generate its own patches
-					continue
-				}
-				const path = basePath.concat([i])
-				patches.push({
-					op: REPLACE,
-					path,
-					// Need to maybe clone it, as it can in fact be the original value
-					// due to the base/copy inversion at the start of this function
-					value: clonePatchValueIfNeeded(copiedItem)
-				})
-				inversePatches.push({
-					op: REPLACE,
-					path,
-					value: clonePatchValueIfNeeded(baseItem)
-				})
+			if (copiedItem === baseItem) return
+			const childState = copiedItem?.[DRAFT_STATE]
+			if (childState && childState.modified_) {
+				// Skip - let the child generate its own patches
+				return
 			}
+			const path = basePath.concat([i])
+			patches.push({
+				op: REPLACE,
+				path,
+				// Need to maybe clone it, as it can in fact be the original value
+				// due to the base/copy inversion at the start of this function
+				value: clonePatchValueIfNeeded(copiedItem)
+			})
+			inversePatches.push({
+				op: REPLACE,
+				path,
+				value: clonePatchValueIfNeeded(baseItem)
+			})
+		}
+
+		// Process replaced indices.
+		if (state.allIndicesReassigned_ === true) {
+			for (let i = 0; i < baseLength; i++) pushReplace(i)
+		} else if (assigned_) {
+			// Visit only the assigned indices, in ascending order, instead of
+			// scanning the whole array
+			const indices: number[] = []
+			assigned_.forEach((isAssigned, key) => {
+				const i = +key
+				if (isAssigned && i < baseLength && "" + i === key) indices.push(i)
+			})
+			if (indices.length > 1) indices.sort((x, y) => x - y)
+			for (let j = 0; j < indices.length; j++) pushReplace(indices[j])
 		}
 
 		// Process added indices.
@@ -281,6 +291,7 @@ export function enablePatches() {
 		inversePatches: Patch[]
 	) {
 		let {base_, copy_} = state
+		const newInverse: Patch[] = []
 
 		let i = 0
 		base_.forEach((value: any) => {
@@ -291,7 +302,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: ADD,
 					path,
 					value
@@ -308,7 +319,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: REMOVE,
 					path,
 					value
@@ -316,6 +327,8 @@ export function enablePatches() {
 			}
 			i++
 		})
+		for (let j = newInverse.length - 1; j >= 0; j--)
+			inversePatches.push(newInverse[j])
 	}
 
 	function generateReplacementPatches_(

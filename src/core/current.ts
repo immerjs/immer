@@ -10,7 +10,8 @@ import {
 	ImmerState,
 	isDraftable,
 	isFrozen,
-	isSet
+	isSet,
+	ArchType
 } from "../internal"
 
 /** Takes a snapshot of the current state of a draft and finalizes it (but without freezing). This is a great utility to print the current state during debugging (no Proxies in the way). The output of current can also be safely leaked outside the producer. */
@@ -29,7 +30,11 @@ function currentImpl(value: any): any {
 		if (!state.modified_) return state.base_
 		// Optimization: avoid generating new drafts during copying
 		state.finalized_ = true
-		copy = shallowCopy(value, state.scope_.immer_.useStrictShallowCopy_)
+		// Copy the draft's own copy rather than the proxy, so no traps run per key
+		copy = shallowCopy(
+			state.type_ === ArchType.Set ? value : state.copy_,
+			state.scope_.immer_.useStrictShallowCopy_
+		)
 		strict = state.scope_.immer_.shouldUseStrictIteration()
 	} else {
 		copy = shallowCopy(value, true)
@@ -45,7 +50,8 @@ function currentImpl(value: any): any {
 		(key, childValue) => {
 			if (base !== undefined && childValue === get(base, key, state!.type_))
 				return
-			set(copy, key, currentImpl(childValue))
+			const childCopy = currentImpl(childValue)
+			if (setCopy || childCopy !== childValue) set(copy, key, childCopy)
 		},
 		strict
 	)
