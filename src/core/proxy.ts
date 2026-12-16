@@ -395,14 +395,14 @@ function getDescriptorFromProto(
 }
 
 export function markChanged(state: ImmerState) {
-	if (!state.modified_) {
-		state.modified_ = true
-		const parent = state.parent_
-		if (parent) {
-			// A parent that only handed out a cached child has no copy yet
-			if (!parent.copy_ && parent.type_ < ArchType.Map) prepareCopy(parent)
-			markChanged(parent)
-		}
+	let current: ImmerState | undefined = state
+	while (current && !current.modified_) {
+		current.modified_ = true
+		const parent: ImmerState | undefined = current.parent_
+		// A parent that only handed out a cached child has no copy yet
+		if (parent && !parent.copy_ && parent.type_ < ArchType.Map)
+			prepareCopy(parent)
+		current = parent
 	}
 }
 

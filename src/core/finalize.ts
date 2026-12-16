@@ -22,7 +22,9 @@ import {
 	getFinalValue,
 	getValue,
 	ProxyArrayState,
-	getArchtype
+	getArchtype,
+	isArray,
+	getPrototypeOf
 } from "../internal"
 
 export function processResult(result: any, scope: ImmerScope) {
@@ -322,7 +324,11 @@ export function handleCrossReference(
 					) {
 						// This might be a non-draft value that has drafts
 						// inside. We do need to recurse here to handle those.
-						handleValue(get(target.copy_, key, target.type_), scope_)
+						handleValue(
+							get(target.copy_, key, target.type_),
+							scope_,
+							isWalkedByFreeze(target, target.copy_, key)
+						)
 					}
 				}
 			}
@@ -330,7 +336,11 @@ export function handleCrossReference(
 	}
 }
 
-export function handleValue(target: any, rootScope: ImmerScope) {
+export function handleValue(
+	target: any,
+	rootScope: ImmerScope,
+	freezable = true
+) {
 	if (!rootScope.immer_.autoFreeze_ && rootScope.unfinalizedDrafts_ < 1) {
 		// optimization: if an object is not a draft, and we don't have to
 		// deepfreeze everything, and we are sure that no drafts are left in the remaining object
@@ -339,59 +349,116 @@ export function handleValue(target: any, rootScope: ImmerScope) {
 		// See add-data.js perf test
 		return target
 	}
-
-	const handledSet = (rootScope.handledSet_ ??= new Set())
-
-	// Skip if already handled, frozen, or not draftable
-	if (
-		isDraft(target) ||
-		handledSet.has(target) ||
-		!isDraftable(target) ||
-		isFrozen(target)
-	) {
-		return target
+	if (!isDraft(target) && isDraftable(target)) {
+		const strict = rootScope.immer_.shouldUseStrictIteration()
+		// The deep freeze in processResult visits the same keys, so freezing here
+		// lets it stop at this object instead of walking the subtree a second time.
+		const doFreeze = freezable && !strict && shouldAutoFreeze(rootScope)
+		walkValue(
+			target,
+			rootScope,
+			doFreeze ? undefined : (rootScope.handledSet_ ??= new Set()),
+			strict,
+			doFreeze
+		)
 	}
-
-	handledSet.add(target)
-
-	// Rebuild Sets from a snapshot so replaced drafts do not remain in the Set
-	// and insertion order is preserved when finalized values are added.
-	const targetType = getArchtype(target)
-	const entries = targetType === ArchType.Set ? new Set(target) : target
-	if (targetType === ArchType.Set) target.clear()
-
-	// Process ALL properties/entries
-	each(
-		entries,
-		(key, value) => {
-			if (
-				value === null ||
-				(typeof value !== "object" && typeof value !== "function")
-			) {
-				if (targetType === ArchType.Set) target.add(value)
-			} else if (isDraft(value)) {
-				const state: ImmerState = value[DRAFT_STATE]
-				if (isSameScope(state, rootScope)) {
-					// Replace draft with finalized value
-
-					const updatedValue = getFinalValue(state)
-
-					set(target, key, updatedValue, targetType)
-
-					markStateFinalized(state)
-				} else if (targetType === ArchType.Set) {
-					target.add(value)
-				}
-			} else {
-				if (isDraftable(value)) {
-					// Recursively handle nested values
-					handleValue(value, rootScope)
-				}
-				if (targetType === ArchType.Set) target.add(value)
-			}
-		},
-		rootScope.immer_.shouldUseStrictIteration()
-	)
-
 	return target
+}
+
+// Replaces drafts of this scope found anywhere inside a non-draft value.
+// `root` must be draftable and not a draft. Iterative so deep data cannot
+// overflow the call stack.
+function walkValue(
+	root: any,
+	rootScope: ImmerScope,
+	handledSet: Set<any> | undefined,
+	strict: boolean,
+	doFreeze: boolean
+) {
+	const stack: any[] = [root]
+	while (stack.length) {
+		const target = stack.pop()
+		// When freezing, each object is frozen before its children are visited,
+		// so isFrozen alone stops cycles and shared subtrees.
+		if (isFrozen(target) || handledSet?.has(target)) continue
+
+		const targetType = isArray(target)
+			? ArchType.Array
+			: getPrototypeOf(target) === Object.prototype
+				? ArchType.Object
+				: getArchtype(target)
+		if (!strict && targetType < ArchType.Map) {
+			const keys =
+				targetType === ArchType.Object ? Object.keys(target) : undefined
+			const length = keys ? keys.length : target.length
+			let hasObjects = false
+			for (let i = 0; i < length; i++) {
+				const key = keys ? keys[i] : i
+				const value = target[key]
+				if (
+					value === null ||
+					(typeof value !== "object" && typeof value !== "function")
+				)
+					continue
+				hasObjects = true
+				const state: ImmerState | undefined = value[DRAFT_STATE]
+				if (state) {
+					if (isSameScope(state, rootScope)) {
+						const finalValue = getFinalValue(state)
+						target[key] = finalValue
+						markStateFinalized(state)
+						// target is frozen below, so the final deep freeze will not reach an
+						// unmodified draft's base through it. Modified copies are frozen in
+						// freezeDraftCopies.
+						if (doFreeze && !state.modified_) stack.push(finalValue)
+					}
+				} else if (
+					isArray(value) ||
+					getPrototypeOf(value) === Object.prototype ||
+					isDraftable(value)
+				) {
+					stack.push(value)
+				}
+			}
+			// A small object with no nested objects is cheaper to walk again than
+			// to track, and cannot be part of a cycle.
+			if (handledSet && (hasObjects || length > 8)) handledSet.add(target)
+			if (doFreeze) Object.freeze(target)
+			continue
+		}
+
+		// Rebuild Sets from a snapshot so replaced drafts do not remain in the Set
+		// and insertion order is preserved when finalized values are added.
+		handledSet?.add(target)
+		const entries = targetType === ArchType.Set ? new Set(target) : target
+		if (targetType === ArchType.Set) target.clear()
+
+		each(
+			entries,
+			(key, value) => {
+				if (
+					value === null ||
+					(typeof value !== "object" && typeof value !== "function")
+				) {
+					if (targetType === ArchType.Set) target.add(value)
+				} else if (isDraft(value)) {
+					const state: ImmerState = value[DRAFT_STATE]
+					if (isSameScope(state, rootScope)) {
+						// Replace draft with finalized value
+						const updatedValue = getFinalValue(state)
+						set(target, key, updatedValue, targetType)
+						markStateFinalized(state)
+						if (doFreeze && !state.modified_) stack.push(updatedValue)
+					} else if (targetType === ArchType.Set) {
+						target.add(value)
+					}
+				} else {
+					if (isDraftable(value)) stack.push(value)
+					if (targetType === ArchType.Set) target.add(value)
+				}
+			},
+			strict
+		)
+		if (doFreeze) freeze(target)
+	}
 }
