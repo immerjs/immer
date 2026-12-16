@@ -230,7 +230,8 @@ function finalizeDrafts(
 		const state = drafts[i]
 		mapSetPlugin?.fixSetContents(state)
 		const parent = state.parent_
-		if (parent && state.key_ !== undefined) {
+		// A parent without a copy is unmodified and keeps its base value
+		if (parent?.copy_ && state.key_ !== undefined) {
 			updateDraftInParent(
 				parent,
 				state.draft_,

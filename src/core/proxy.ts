@@ -28,6 +28,10 @@ import {
 interface ProxyBaseState extends ImmerBaseState {
 	parent_?: ImmerState
 	revoke_(): void
+	// The first child draft read from a draft that has no copy yet. Keeping it
+	// here instead of in `copy_` means reading nested data doesn't copy the parent.
+	childKey_?: PropertyKey
+	childDraft_?: Drafted
 }
 
 export interface ProxyObjectState extends ProxyBaseState {
@@ -82,7 +86,9 @@ export function createProxyProxy<T extends Objectish>(
 		revoke_: null as any,
 		isManual_: false,
 		// `callbacks` actually gets assigned in `createProxy`
-		callbacks_: undefined as any
+		callbacks_: undefined as any,
+		childKey_: undefined,
+		childDraft_: undefined
 	}
 
 	// the traps must target something, a bit like the 'real' base.
@@ -158,9 +164,21 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			value === peek(state.base_, prop) ||
 			isRelocatedBaseRef(state, prop, value)
 		) {
-			prepareCopy(state)
 			// Ensure array keys are always numbers
 			const childKey = state.type_ === ArchType.Array ? +(prop as string) : prop
+			if (!state.copy_) {
+				if (state.childDraft_ === undefined) {
+					state.childKey_ = childKey
+					return (state.childDraft_ = createProxy(
+						state.scope_,
+						value,
+						state,
+						childKey
+					))
+				}
+				if (state.childKey_ === childKey) return state.childDraft_
+			}
+			prepareCopy(state)
 			const childDraft = createProxy(state.scope_, value, state, childKey)
 
 			return (state.copy_![childKey] = childDraft)
@@ -192,10 +210,11 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		if (!state.modified_) {
 			// the last check is because we need to be able to distinguish setting a non-existing to undefined (which is a change)
 			// from setting an existing property with value undefined to undefined (which is not a change)
-			const current = peek(latest(state), prop)
+			const current = cachedChild(state, prop) ?? peek(latest(state), prop)
 			// special case, if we assigning the original value to a draft, we can ignore the assignment
 			const currentState: ProxyObjectState = current?.[DRAFT_STATE]
 			if (currentState && currentState.base_ === value) {
+				prepareCopy(state)
 				state.copy_![prop] = value
 				// The property still holds its base value, so nothing was assigned
 				// and nothing was deleted. `false` here reads as a deletion later.
@@ -252,7 +271,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			[WRITABLE]: true,
 			[CONFIGURABLE]: state.type_ !== ArchType.Array || prop !== "length",
 			[ENUMERABLE]: desc[ENUMERABLE],
-			[VALUE]: owner[prop]
+			[VALUE]: cachedChild(state, prop) ?? owner[prop]
 		}
 	},
 	defineProperty() {
@@ -309,11 +328,17 @@ arrayTraps.set = function (state, prop, value) {
 	return objectTraps.set!.call(this, state[0], prop, value, state[0])
 }
 
+function cachedChild(state: ProxyState, prop: PropertyKey) {
+	if (state.copy_ || state.childDraft_ === undefined) return undefined
+	const key = state.type_ === ArchType.Array ? +(prop as string) : prop
+	return state.childKey_ === key ? state.childDraft_ : undefined
+}
+
 // Access a property without creating an Immer draft.
 function peek(draft: Drafted, prop: PropertyKey) {
 	const state = draft[DRAFT_STATE]
-	const source = state ? latest(state) : draft
-	return source[prop]
+	if (!state) return draft[prop]
+	return cachedChild(state, prop) ?? latest(state)[prop]
 }
 
 // Reordering array methods (reverse, sort) from the array-methods plugin run
@@ -372,8 +397,11 @@ function getDescriptorFromProto(
 export function markChanged(state: ImmerState) {
 	if (!state.modified_) {
 		state.modified_ = true
-		if (state.parent_) {
-			markChanged(state.parent_)
+		const parent = state.parent_
+		if (parent) {
+			// A parent that only handed out a cached child has no copy yet
+			if (!parent.copy_ && parent.type_ < ArchType.Map) prepareCopy(parent)
+			markChanged(parent)
 		}
 	}
 }
@@ -387,5 +415,11 @@ export function prepareCopy(state: ImmerState) {
 			state.base_,
 			state.scope_.immer_.useStrictShallowCopy_
 		)
+		const childDraft = (state as ProxyState).childDraft_
+		if (childDraft !== undefined) {
+			const proxyState = state as ProxyState
+			state.copy_[proxyState.childKey_ as any] = childDraft
+			proxyState.childKey_ = proxyState.childDraft_ = undefined
+		}
 	}
 }
