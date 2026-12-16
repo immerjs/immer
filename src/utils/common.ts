@@ -47,8 +47,8 @@ export function isDraftable(value: any): boolean {
 	if (!value || (typeof value !== "object" && typeof value !== "function"))
 		return false
 	return (
-		isPlainObject(value) ||
 		isArray(value) ||
+		isPlainObject(value) ||
 		!!value[DRAFTABLE] ||
 		!!value[CONSTRUCTOR]?.[DRAFTABLE] ||
 		isMap(value) ||

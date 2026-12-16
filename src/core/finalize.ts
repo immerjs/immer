@@ -84,14 +84,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 	}
 
 	if (!state.finalized_) {
-		// Execute all registered draft finalization callbacks
-		const {callbacks_} = state
-		if (callbacks_) {
-			while (callbacks_.length > 0) {
-				const callback = callbacks_.pop()!
-				callback(rootScope)
-			}
-		}
+		finalizeDrafts(rootScope, state.callbacks_)
 
 		generatePatchesAndFinalize(state, rootScope)
 	}
@@ -224,32 +217,42 @@ export function updateDraftInParent(
 	}
 }
 
-// Register a callback to finalize a child draft when the parent draft is finalized.
-// This assumes there is a parent -> child relationship between the two drafts,
-// and we have a key to locate the child in the parent.
-export function registerChildFinalizationCallback(
-	parent: ImmerState,
-	child: ImmerState,
-	key: string | number | symbol
+// Replaces every draft in the scope with its final value, then generates patches.
+// Drafts are visited newest first, so children are replaced before their parents.
+// Patches are generated after all replacements, so no copy still holds a draft.
+function finalizeDrafts(
+	rootScope: ImmerScope,
+	callbacks: ((scope: ImmerScope) => void)[]
 ) {
-	parent.callbacks_.push(function childCleanup(rootScope) {
-		const state: ImmerState = child
-
-		// Can only continue if this is a draft owned by this scope
-		if (!state || !isSameScope(state, rootScope)) {
-			return
+	const drafts = rootScope.drafts_
+	const mapSetPlugin = rootScope.mapSetPlugin_
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		mapSetPlugin?.fixSetContents(state)
+		const parent = state.parent_
+		if (parent && state.key_ !== undefined) {
+			updateDraftInParent(
+				parent,
+				state.draft_,
+				getFinalValue(state),
+				state.key_
+			)
 		}
+	}
 
-		// Handle potential set value finalization first
-		rootScope.mapSetPlugin_?.fixSetContents(state)
+	while (callbacks.length > 0) {
+		callbacks.pop()!(rootScope)
+	}
 
-		const finalizedValue = getFinalValue(state)
-
-		// Update all locations in the parent that referenced this draft
-		updateDraftInParent(parent, state.draft_ ?? state, finalizedValue, key)
-
-		generatePatchesAndFinalize(state, rootScope)
-	})
+	const {patchPlugin_} = rootScope
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		if (state.parent_ && state.key_ !== undefined) {
+			generatePatchesAndFinalize(state, rootScope)
+		} else if (state.modified_ && patchPlugin_) {
+			patchPlugin_.generatePatches_(state, [], rootScope)
+		}
+	}
 }
 
 function generatePatchesAndFinalize(state: ImmerState, rootScope: ImmerScope) {
