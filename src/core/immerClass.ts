@@ -25,7 +25,6 @@ import {
 	freeze,
 	current,
 	ImmerScope,
-	registerChildFinalizationCallback,
 	ArchType,
 	MapSetPlugin,
 	AnyMap,
@@ -254,21 +253,6 @@ export function createProxy<T extends Objectish>(
 	// track all callbacks added throughout the tree
 	state.callbacks_ = parent?.callbacks_ ?? []
 	state.key_ = key
-
-	if (parent && key !== undefined) {
-		registerChildFinalizationCallback(parent, state, key)
-	} else {
-		// It's a root draft, register it with the scope
-		state.callbacks_.push(function rootDraftCleanup(rootScope) {
-			rootScope.mapSetPlugin_?.fixSetContents(state)
-
-			const {patchPlugin_} = rootScope
-
-			if (state.modified_ && patchPlugin_) {
-				patchPlugin_.generatePatches_(state, [], rootScope)
-			}
-		})
-	}
 
 	return draft as any
 }
