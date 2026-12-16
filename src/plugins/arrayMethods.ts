@@ -441,6 +441,9 @@ export function enableArrayMethods() {
 		method: NonMutatingArrayMethod,
 		args: any[]
 	) {
+		// Searches like indexOf compare against drafts, so a child draft held
+		// outside `copy_` has to be moved into it first
+		if (state.childDraft_ !== undefined) prepareCopy(state)
 		const source = latest(state)
 
 		// Methods that return arrays with selected items - need to return drafts
