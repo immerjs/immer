@@ -243,29 +243,42 @@ export function shallowCopy(base: any, strict: StrictMode) {
 	const isPlain = isPlainObject(base)
 
 	if (strict === true || (strict === "class_only" && !isPlain)) {
-		// Perform a strict copy
-		const descriptors = O.getOwnPropertyDescriptors(base)
-		delete descriptors[DRAFT_STATE as any]
-		let keys = Reflect.ownKeys(descriptors)
+		// Perform a strict copy. Plain data properties are assigned directly,
+		// which is much faster than building and applying a descriptor map.
+		const proto = getPrototypeOf(base)
+		const isSafeProto = proto === O[PROTOTYPE] || proto === null
+		const keys = Reflect.ownKeys(base)
+		const copy: any = proto === O[PROTOTYPE] ? {} : O.create(proto)
 		for (let i = 0; i < keys.length; i++) {
 			const key: any = keys[i]
-			const desc = descriptors[key]
-			if (desc[WRITABLE] === false) {
-				desc[WRITABLE] = true
-				desc[CONFIGURABLE] = true
-			}
+			if (key === DRAFT_STATE) continue
+			const desc = O.getOwnPropertyDescriptor(base, key)!
 			// like object.assign, we will read any _own_, get/set accessors. This helps in dealing
 			// with libraries that trap values, like mobx or vue
 			// unlike object.assign, non-enumerables will be copied as well
-			if (desc.get || desc.set)
-				descriptors[key] = {
+			if (desc.get || desc.set) {
+				O.defineProperty(copy, key, {
 					[CONFIGURABLE]: true,
 					[WRITABLE]: true, // could live with !!desc.set as well here...
 					[ENUMERABLE]: desc[ENUMERABLE],
 					[VALUE]: base[key]
+				})
+			} else if (
+				isSafeProto &&
+				desc[ENUMERABLE] &&
+				(desc[CONFIGURABLE] || desc[WRITABLE] === false) &&
+				key !== "__proto__"
+			) {
+				copy[key] = desc[VALUE]
+			} else {
+				if (desc[WRITABLE] === false) {
+					desc[WRITABLE] = true
+					desc[CONFIGURABLE] = true
 				}
+				O.defineProperty(copy, key, desc)
+			}
 		}
-		return O.create(getPrototypeOf(base), descriptors)
+		return copy
 	} else {
 		// perform a sloppy copy
 		const proto = getPrototypeOf(base)
