@@ -16,6 +16,7 @@ import {
 	ArchType,
 	each,
 	getValue,
+	getProxyDraft,
 	PluginMapSet,
 	handleCrossReference
 } from "../internal"
@@ -27,9 +28,8 @@ import {
 // while keeping the runtime feature detect accurate. (#1273)
 const _globalIterator = (globalThis as any).Iterator as
 	| undefined
-	| { from: <T>(iterable: Iterator<T>) => IterableIterator<T> }
-const hasIteratorFrom =
-	typeof _globalIterator?.from === "function"
+	| {from: <T>(iterable: Iterator<T>) => IterableIterator<T>}
+const hasIteratorFrom = typeof _globalIterator?.from === "function"
 
 export function enableMapSet() {
 	class DraftMap extends Map {
@@ -322,6 +322,83 @@ export function enableMapSet() {
 			}
 		}
 	}
+
+	// Native Set methods read the receiver's internal slots, which are empty on DraftSet.
+	for (const name of [
+		"union",
+		"intersection",
+		"difference",
+		"symmetricDifference",
+		"isSubsetOf",
+		"isSupersetOf",
+		"isDisjointFrom"
+	]) {
+		const method = Reflect.get(Set.prototype, name)
+		if (typeof method !== "function") continue
+		Object.defineProperty(DraftSet.prototype, name, {
+			configurable: true,
+			writable: true,
+			value(this: DraftSet, other: any) {
+				const state = this[DRAFT_STATE]
+				assertUnrevoked(state)
+				prepareSetCopy(state)
+				return method.call(state.copy_, setOperand(state, other))
+			}
+		})
+	}
+
+	// Native methods may either look up our values or iterate the other set's keys.
+	function setOperand(state: SetState, other: any) {
+		if (!other || (typeof other !== "object" && typeof other !== "function"))
+			return other
+		const otherDraft = getProxyDraft(other)
+		const otherSet =
+			otherDraft?.type_ === ArchType.Set ? (otherDraft as SetState) : undefined
+		if (!state.drafts_.size && !otherSet) return other
+		const size = +other.size
+		if (Number.isNaN(size) || size <= -1) return {size}
+		const has = other.has
+		if (typeof has !== "function") return {size, has}
+		const keys = other.keys
+		if (typeof keys !== "function") return {size, has, keys}
+
+		return {
+			size,
+			has(value: any) {
+				if (has.call(other, value)) return true
+				const draft = getProxyDraft(value)
+				return !!(
+					draft &&
+					state.drafts_.get(draft.base_) === value &&
+					has.call(other, draft.base_)
+				)
+			},
+			*keys() {
+				for (const key of {[Symbol.iterator]: () => keys.call(other)}) {
+					if (state.copy_!.has(key)) {
+						yield key
+						continue
+					}
+					let base = key
+					if (otherSet) {
+						const keyDraft = getProxyDraft(key)
+						if (keyDraft && otherSet.drafts_.get(keyDraft.base_) === key) {
+							base = keyDraft.base_
+						}
+					}
+					const draft = state.drafts_.get(base)
+					if (draft && state.copy_!.has(draft)) {
+						yield draft
+					} else if (base !== key && state.copy_!.has(base)) {
+						yield base
+					} else {
+						yield key
+					}
+				}
+			}
+		}
+	}
+
 	function proxySet_<T extends AnySet>(
 		target: T,
 		parent?: ImmerState

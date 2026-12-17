@@ -23,7 +23,7 @@ runBaseTest("proxy (autofreeze)", true, true)
 runBaseTest("proxy (autofreeze)(patch listener)", true, true, true)
 
 function runBaseTest(name, autoFreeze, useListener) {
-	const listener = useListener ? function() {} : undefined
+	const listener = useListener ? function () {} : undefined
 	const {produce, produceWithPatches} = createPatchedImmer({
 		autoFreeze
 	})
@@ -34,7 +34,7 @@ function runBaseTest(name, autoFreeze, useListener) {
 		const immer = new Immer(options)
 
 		const {produce} = immer
-		immer.produce = function(...args) {
+		immer.produce = function (...args) {
 			return typeof args[1] === "function" && args.length < 3
 				? produce(...args, listener)
 				: produce(...args)
@@ -363,6 +363,198 @@ function runBaseTest(name, autoFreeze, useListener) {
 		})
 	})
 	describe("set issues " + name, () => {
+		it("uses the current draft contents for native Set operations", () => {
+			const base = new Set(["a", "b"])
+			const other = new Set(["b", "c"])
+			const next = produce(base, draft => draft.union(other))
+			expect([...next]).toEqual(["a", "b", "c"])
+
+			produce(base, draft => {
+				draft.delete("b")
+				draft.add("c")
+				expect([...draft.intersection(other)]).toEqual(["c"])
+				expect([...draft.difference(other)]).toEqual(["a"])
+				expect([...draft.symmetricDifference(other)]).toEqual(["a", "b"])
+				expect(draft.isSubsetOf(other)).toBe(false)
+				expect(draft.isSupersetOf(new Set(["c"]))).toBe(true)
+				expect(draft.isDisjointFrom(other)).toBe(false)
+			})
+		})
+
+		it("matches original Set members but exposes their drafts", () => {
+			const item = {id: 1}
+			const base = new Set([item])
+			const other = new Set([item])
+			const next = produce(base, draft => {
+				expect(draft.isDisjointFrom(other)).toBe(false)
+				const [shared] = draft.intersection(other)
+				expect(shared).toBe([...draft][0])
+				expect(draft.isSubsetOf(new Set([shared]))).toBe(true)
+				expect(draft.union(other).size).toBe(1)
+				shared.id = 2
+			})
+			expect([...next]).toEqual([{id: 2}])
+			expect(item.id).toBe(1)
+		})
+
+		it("matches set-like operands keyed by a draft or its original", () => {
+			const item = {id: 1}
+			produce(new Set([item]), draft => {
+				const members = new Set(draft)
+				const other = {
+					size: members.size,
+					has: key => members.has(key),
+					keys: () => members.keys()
+				}
+				expect(draft.isSubsetOf(other)).toBe(true)
+				expect(draft.intersection(other).size).toBe(1)
+				expect(draft.difference(new Map([[item, true]])).size).toBe(0)
+			})
+		})
+
+		it("matches shared originals across two draft Sets", () => {
+			const item = {id: 1}
+			const extra = {id: 2}
+			produce({left: new Set(), right: new Set([item])}, draft => {
+				draft.left.add(item)
+				const union = draft.left.union(draft.right)
+				expect(union.size).toBe(1)
+				expect([...union][0]).toBe(item)
+				expect(draft.left.symmetricDifference(draft.right).size).toBe(0)
+				expect(draft.left.isSubsetOf(draft.right)).toBe(true)
+				expect(draft.left.isSupersetOf(draft.right)).toBe(true)
+				expect(draft.left.isDisjointFrom(draft.right)).toBe(false)
+				const intersection = draft.left.intersection(draft.right)
+				expect(intersection.size).toBe(1)
+				expect([...intersection][0]).toBe(item)
+				expect(draft.left.difference(draft.right).size).toBe(0)
+
+				// Receiver larger than operand exercises the other.keys() branch
+				draft.left.add(extra)
+				const largerIntersection = draft.left.intersection(draft.right)
+				expect(largerIntersection.size).toBe(1)
+				expect([...largerIntersection][0]).toBe(item)
+				const largerDiff = draft.left.difference(draft.right)
+				expect(largerDiff.size).toBe(1)
+				expect([...largerDiff][0]).toBe(extra)
+				expect(draft.left.isDisjointFrom(draft.right)).toBe(false)
+
+				const [rightDraft] = draft.right
+				const reverseUnion = [...draft.right.union(draft.left)]
+				expect(reverseUnion).toHaveLength(2)
+				expect(reverseUnion[0]).toBe(rightDraft)
+				expect(reverseUnion[1]).toBe(extra)
+				expect(draft.left.isSupersetOf(new Set([rightDraft, item]))).toBe(false)
+				expect(draft.left.union(new Set([rightDraft, item])).size).toBe(3)
+			})
+
+			produce({left: new Set([item]), right: new Set([item])}, draft => {
+				const [leftDraft] = draft.left
+				const [rightDraft] = draft.right
+				const union = draft.left.union(draft.right)
+				expect(union.size).toBe(1)
+				expect([...union][0]).toBe(leftDraft)
+				expect(draft.left.symmetricDifference(draft.right).size).toBe(0)
+				expect(draft.left.isSubsetOf(draft.right)).toBe(true)
+				expect(draft.left.isSupersetOf(draft.right)).toBe(true)
+				expect(draft.left.isDisjointFrom(draft.right)).toBe(false)
+				expect([...draft.left.intersection(draft.right)]).toEqual([leftDraft])
+				expect(draft.left.difference(draft.right).size).toBe(0)
+				expect(draft.left.isSubsetOf(new Set([rightDraft]))).toBe(false)
+				expect(draft.left.isSupersetOf(new Set([rightDraft]))).toBe(false)
+
+				// Receiver larger than operand when both sets hold their own drafts
+				draft.left.add(extra)
+				const largerIntersection = draft.left.intersection(draft.right)
+				expect(largerIntersection.size).toBe(1)
+				expect([...largerIntersection][0]).toBe(leftDraft)
+				const largerDiff = draft.left.difference(draft.right)
+				expect(largerDiff.size).toBe(1)
+				expect([...largerDiff][0]).toBe(extra)
+				expect(draft.left.isDisjointFrom(draft.right)).toBe(false)
+				draft.left.delete(extra)
+
+				// Delete without re-adding must not resurrect the stale draft entry
+				draft.left.delete(item)
+				const afterDeleteDraft = draft.left.union(draft.right)
+				expect(afterDeleteDraft.size).toBe(1)
+				expect([...afterDeleteDraft][0]).toBe(rightDraft)
+				const afterDeleteRaw = draft.left.union(new Set([item]))
+				expect(afterDeleteRaw.size).toBe(1)
+				expect([...afterDeleteRaw][0]).toBe(item)
+
+				draft.left.add(item)
+				const readdedUnion = draft.left.union(draft.right)
+				expect(readdedUnion.size).toBe(1)
+				expect([...readdedUnion][0]).toBe(item)
+				expect(draft.left.symmetricDifference(draft.right).size).toBe(0)
+			})
+		})
+
+		it("preserves native GetSetRecord validation, self-operations, and revoked checks", () => {
+			const item = {id: 1}
+			let revokedDraft
+			produce(new Set([item]), draft => {
+				revokedDraft = draft
+				const [entry] = draft
+				expect([...draft.union(draft)]).toEqual([entry])
+				expect(draft.symmetricDifference(draft).size).toBe(0)
+				expect(draft.isSubsetOf(draft)).toBe(true)
+				expect(draft.isSupersetOf(draft)).toBe(true)
+
+				let hasCalls = 0
+				let keysCalls = 0
+				const spyOperand = {
+					size: 1,
+					has(key) {
+						hasCalls++
+						return key === item
+					},
+					keys() {
+						keysCalls++
+						return [item].values()
+					}
+				}
+				expect(draft.union(spyOperand).size).toBe(1)
+				expect(hasCalls).toBe(0)
+				expect(keysCalls).toBe(1)
+				expect(draft.isSubsetOf(spyOperand)).toBe(true)
+				expect(keysCalls).toBe(1)
+
+				expect(() => draft.union(null)).toThrow(TypeError)
+				expect(() => draft.union(1)).toThrow(TypeError)
+				expect(() =>
+					draft.union({
+						size: -1,
+						get has() {
+							throw new Error("has getter should not run")
+						},
+						keys() {}
+					})
+				).toThrow(RangeError)
+
+				let sizeReads = 0
+				expect(() =>
+					draft.union({
+						get size() {
+							sizeReads++
+							return 1
+						},
+						has: null,
+						get keys() {
+							throw new Error("keys getter should not run")
+						}
+					})
+				).toThrow(TypeError)
+				expect(sizeReads).toBe(1)
+			})
+
+			expect(() => revokedDraft.union(new Set())).toThrow()
+			produce(new Set(), draft => {
+				expect(() => draft.union(revokedDraft)).toThrow()
+			})
+		})
+
 		test("#819.A - maintains order when adding", () => {
 			const objs = [
 				"a",
