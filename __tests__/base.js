@@ -153,6 +153,13 @@ function runBaseTest(
 			expect(nextState).toBe(baseState)
 		})
 
+		it("deleting an inherited prop is a no-op", () => {
+			const nextState = produce(baseState, s => {
+				delete s.toString
+			})
+			expect(nextState).toBe(baseState)
+		})
+
 		// Found by: https://github.com/mweststrate/immer/pull/267
 		it("can delete props added in the producer", () => {
 			const nextState = produce(baseState, s => {
