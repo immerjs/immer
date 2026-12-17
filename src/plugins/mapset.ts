@@ -68,14 +68,19 @@ export function enableMapSet() {
 		set(key: any, value: any) {
 			const state: MapState = this[DRAFT_STATE]
 			assertUnrevoked(state)
-			if (!latest(state).has(key) || latest(state).get(key) !== value) {
-				prepareMapCopy(state)
-				markChanged(state)
-				state.assigned_!.set(key, true)
-				state.copy_!.set(key, value)
-				state.assigned_!.set(key, true)
-				handleCrossReference(state, key, value)
+			const source = latest(state)
+			if (source.has(key)) {
+				const current = source.get(key)
+				if (current === value || (Number.isNaN(current) && Number.isNaN(value))) {
+					return this
+				}
 			}
+			prepareMapCopy(state)
+			markChanged(state)
+			state.assigned_!.set(key, true)
+			state.copy_!.set(key, value)
+			state.assigned_!.set(key, true)
+			handleCrossReference(state, key, value)
 			return this
 		}
 
