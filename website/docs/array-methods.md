@@ -100,7 +100,7 @@ console.log(result.items[2].value) // 888
 
 ### Transform Operations (Return Base Values)
 
-These methods create **new arrays** that may include external items or restructured data. They return **base values**, NOT drafts. **Mutations to returned items will NOT track back to the draft state.**
+These methods create **new arrays** that may include external items or restructured data. They return **base values**, NOT drafts. **Mutations to returned items will NOT track back to the draft state.** The returned items are the original objects from the base state, so don't mutate them: the change bypasses Immer and modifies the base state directly (or throws if the base state is frozen).
 
 | Method     | Returns             | Drafts? |
 | ---------- | ------------------- | ------- |
@@ -111,16 +111,16 @@ These methods create **new arrays** that may include external items or restructu
 const base = {items: [{id: 1, value: 10}]}
 
 const result = produce(base, draft => {
-	// concat returns base values - mutations DON'T track
+	// concat returns base values, not drafts
 	const concatenated = draft.items.concat([{id: 2, value: 20}])
-	concatenated[0].value = 999 // This will NOT affect draft.items[0]
+	console.log(isDraft(concatenated[0])) // false
 
 	// To actually use concat results, assign them:
-	draft.items = draft.items.concat([{id: 2, value: 20}])
+	draft.items = concatenated
 })
 
-// Original unchanged because concat result wasn't assigned
-console.log(result.items[0].value) // 10 (unchanged)
+console.log(result.items.length) // 2
+console.log(result.items[0] === base.items[0]) // true
 ```
 
 **Why the distinction?**
