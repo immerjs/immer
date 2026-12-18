@@ -35,6 +35,24 @@ You will need to enable your own classes to work properly with Immer. For docs o
 
 For arrays, only numeric properties and the `length` property can be mutated. Custom properties are not preserved on arrays.
 
+### Copying a frozen sparse array can fill its holes
+
+By default, when a recipe modifies an ordinary frozen array, Immer can copy it in a way that turns empty slots into explicit `undefined` entries. The values look the same when read by index, but `index in array` changes. This can also happen when the array was frozen by a previous `produce` call.
+
+If you rely on holes staying empty, enable strict shallow copying for that producer:
+
+```javascript
+import {Immer, freeze} from "immer"
+
+const {produce} = new Immer({useStrictShallowCopy: true})
+const items = freeze([, "before"])
+const next = produce(items, draft => {
+	draft[1] = "after"
+})
+
+0 in next // false: index 0 is still a hole
+```
+
 ### Data not originating from the state will never be drafted
 
 Note that data that comes from the closure, and not from the base state, will never be drafted, even when the data has become part of the new draft.
