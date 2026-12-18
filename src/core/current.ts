@@ -24,10 +24,14 @@ export function current(value: Draft<any>): any {
 function currentImpl(value: any): any {
 	if (!isDraftable(value) || isFrozen(value)) return value
 	const state: ImmerState | undefined = value[DRAFT_STATE]
+	// A nested producer can draft another draft. Neither that base nor its
+	// children are safe to share once the outer producer finishes.
+	const baseIsDraft = state && isDraft(state.base_)
 	let copy: any
 	let strict = true // Default to strict for compatibility
 	if (state) {
-		if (!state.modified_) return state.base_
+		if (!state.modified_)
+			return baseIsDraft ? currentImpl(state.base_) : state.base_
 		// Optimization: avoid generating new drafts during copying
 		state.finalized_ = true
 		// Copy the draft's own copy rather than the proxy, so no traps run per key
@@ -43,8 +47,7 @@ function currentImpl(value: any): any {
 	const source = copy
 	const setCopy = isSet(copy)
 	if (setCopy) copy = new Set()
-	// Children a draft still shares with its base hold no drafts, so they are reused as is
-	const base = state && !setCopy ? state.base_ : undefined
+	const base = state && !setCopy && !baseIsDraft ? state.base_ : undefined
 	each(
 		source,
 		(key, childValue) => {
