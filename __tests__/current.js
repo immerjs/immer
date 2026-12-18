@@ -65,6 +65,45 @@ function runTests(name) {
 			})
 		})
 
+		it("snapshots an unmodified draft of a draft", () => {
+			let snapshot
+			const next = produce({item: {count: 1}}, draft => {
+				draft.item.count++
+				draft.item = produce(draft.item, item => {
+					snapshot = current(item)
+				})
+				draft.item.count++
+			})
+			expect(snapshot.count).toBe(2)
+			expect(next.item.count).toBe(3)
+		})
+
+		it("keeps outer drafts out of a modified nested snapshot", () => {
+			const base = {items: [{count: 1}, {count: 2}]}
+			let snapshot
+			const next = produce(base, draft => {
+				draft.items = produce(draft.items, items => {
+					items.push({count: items[0].count})
+					snapshot = current(items)
+					items[0].count++
+				})
+			})
+			expect(snapshot[0].count).toBe(1)
+			expect(snapshot[1]).toBe(base.items[1])
+			expect(snapshot[2].count).toBe(1)
+			expect(next.items[0].count).toBe(2)
+		})
+
+		it("shares untouched children of a plain base in a nested producer", () => {
+			const base = {item: {count: 1}}
+			produce({}, draft => {
+				draft.list = produce(base, list => {
+					list.active = true
+					expect(current(list).item).toBe(base.item)
+				})
+			})
+		})
+
 		it("can handle property additions", () => {
 			const base = {}
 			produce(base, draft => {
