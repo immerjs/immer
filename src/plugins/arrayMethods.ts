@@ -359,72 +359,72 @@ export function enableArrayMethods() {
 				return undefined
 			}
 		}
+		if (!isMutatingArrayMethod(originalMethod)) {
+			const method = originalMethod as NonMutatingArrayMethod
+			return function interceptedNonMutating(...args: any[]) {
+				return handleNonMutatingOperation(state, method, args)
+			}
+		}
 		return function interceptedMethod(...args: any[]) {
+			const method = originalMethod
 			// Enter operation mode - this flag tells the proxy's get trap to return
 			// base values instead of creating nested proxies during iteration
-			const method = originalMethod as ArrayOperationMethod
 			enterOperation(state, method)
 
 			try {
-				// Check if this is a mutating method
-				if (isMutatingArrayMethod(method)) {
-					// Direct method dispatch - no configuration lookup needed
-					if (RESULT_RETURNING_METHODS.has(method)) {
-						return handleSimpleOperation(state, method, args)
+				// Direct method dispatch - no configuration lookup needed
+				if (RESULT_RETURNING_METHODS.has(method)) {
+					return handleSimpleOperation(state, method, args)
+				}
+				if (REORDERING_METHODS.has(method)) {
+					return handleReorderingOperation(state, method, args)
+				}
+
+				if (method === "splice") {
+					const insertCount = args.length > 2 ? args.length - 2 : 0
+
+					// Detect no-op calls before creating a copy so structural
+					// sharing is preserved (see handleSimpleOperation). A splice
+					// removes nothing when called with no arguments, when the
+					// normalized start is at/past the end, or when the delete
+					// count coerces to less than 1. splice(start) with a single
+					// argument removes everything from start onwards, so it must
+					// not match. Exotic arguments that slip through are caught
+					// by the post-copy check below.
+					if (insertCount === 0) {
+						const length = latest(state).length
+						if (
+							args.length === 0 ||
+							normalizeSliceIndex(args[0] ?? 0, length) === length ||
+							(args.length > 1 && !(args[1] >= 1))
+						) {
+							return []
+						}
 					}
-					if (REORDERING_METHODS.has(method)) {
-						return handleReorderingOperation(state, method, args)
-					}
 
-					if (method === "splice") {
-						const insertCount = args.length > 2 ? args.length - 2 : 0
+					prepareCopy(state)
+					// The start index must be resolved against the length the array
+					// had before the splice, like the native method does
+					const lengthBefore = state.copy_!.length
+					const res = state.copy_!.splice(
+						...(args as [number, number, ...any[]])
+					)
 
-						// Detect no-op calls before creating a copy so structural
-						// sharing is preserved (see handleSimpleOperation). A splice
-						// removes nothing when called with no arguments, when the
-						// normalized start is at/past the end, or when the delete
-						// count coerces to less than 1. splice(start) with a single
-						// argument removes everything from start onwards, so it must
-						// not match. Exotic arguments that slip through are caught
-						// by the post-copy check below.
-						if (insertCount === 0) {
-							const length = latest(state).length
-							if (
-								args.length === 0 ||
-								normalizeSliceIndex(args[0] ?? 0, length) === length ||
-								(args.length > 1 && !(args[1] >= 1))
-							) {
-								return []
-							}
-						}
-
-						prepareCopy(state)
-						// The start index must be resolved against the length the array
-						// had before the splice, like the native method does
-						const lengthBefore = state.copy_!.length
-						const res = state.copy_!.splice(
-							...(args as [number, number, ...any[]])
-						)
-
-						// Backstop for exotic arguments the pre-check above missed:
-						// if nothing was removed and nothing inserted, the array is
-						// unchanged and must not be marked as modified.
-						if (res.length === 0 && insertCount === 0) {
-							return res
-						}
-
-						markArrayChanged(state)
-						markAllIndicesReassigned(state)
-						// Handle cross-references for inserted values (args from index 2+)
-						if (insertCount > 0) {
-							const startIndex = normalizeSliceIndex(args[0] ?? 0, lengthBefore)
-							handleInsertedValues(state, startIndex, args.slice(2))
-						}
+					// Backstop for exotic arguments the pre-check above missed:
+					// if nothing was removed and nothing inserted, the array is
+					// unchanged and must not be marked as modified.
+					if (res.length === 0 && insertCount === 0) {
 						return res
 					}
-				} else {
-					// Handle non-mutating methods
-					return handleNonMutatingOperation(state, method, args)
+
+					markArrayChanged(state)
+					markAllIndicesReassigned(state)
+					// Handle cross-references for inserted values (args from index 2+)
+					if (insertCount > 0) {
+						const startIndex = normalizeSliceIndex(args[0] ?? 0, lengthBefore)
+						handleInsertedValues(state, startIndex, args.slice(2))
+					}
+					return res
 				}
 			} finally {
 				// Always exit operation mode - must be in finally to handle exceptions

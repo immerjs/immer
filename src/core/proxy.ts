@@ -122,20 +122,16 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 	get(state, prop) {
 		if (prop === DRAFT_STATE) return state
 
-		const isArrayWithStringProp =
-			state.type_ === ArchType.Array && typeof prop === "string"
-		let arrayPlugin: typeof state.scope_.arrayMethodsPlugin_
-		// Intercept array methods so that we can override
-		// behavior and skip proxy creation for perf
-		if (isArrayWithStringProp) {
-			arrayPlugin = state.scope_.arrayMethodsPlugin_
-			if (arrayPlugin?.isArrayOperationMethod(prop)) {
-				return arrayPlugin.createMethodInterceptor(state, prop)
-			}
-		}
-
 		const source = latest(state)
 		if (!hasOwn.call(source, prop)) {
+			// Intercept array methods so that we can override
+			// behavior and skip proxy creation for perf
+			if (state.type_ === ArchType.Array && typeof prop === "string") {
+				const arrayPlugin = state.scope_.arrayMethodsPlugin_
+				if (arrayPlugin?.isArrayOperationMethod(prop)) {
+					return arrayPlugin.createMethodInterceptor(state, prop)
+				}
+			}
 			// non-existing or non-own property...
 			return readPropFromProto(state, source, prop)
 		}
@@ -159,11 +155,9 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			// During mutating array operations, defer proxy creation for array elements
 			// This optimization avoids creating unnecessary proxies during sort/reverse
 			if (
-				isArrayWithStringProp &&
+				state.type_ === ArchType.Array &&
 				(state as ProxyArrayState).operationMethod &&
-				arrayPlugin?.isMutatingArrayMethod(
-					(state as ProxyArrayState).operationMethod!
-				) &&
+				typeof prop === "string" &&
 				isArrayIndex(prop)
 			) {
 				// Return raw value during mutating operations, create proxy only if modified
