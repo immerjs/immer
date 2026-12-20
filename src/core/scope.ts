@@ -7,7 +7,7 @@ import {
 	getPlugin,
 	PatchesPlugin,
 	MapSetPlugin,
-	isPluginLoaded,
+	getOptionalPlugin,
 	PluginMapSet,
 	PluginPatches,
 	ArrayMethodsPlugin,
@@ -45,12 +45,8 @@ let createScope = (
 	unfinalizedDrafts_: 0,
 	handledSet_: undefined,
 	processedForPatches_: undefined,
-	mapSetPlugin_: isPluginLoaded(PluginMapSet)
-		? getPlugin(PluginMapSet)
-		: undefined,
-	arrayMethodsPlugin_: isPluginLoaded(PluginArrayMethods)
-		? getPlugin(PluginArrayMethods)
-		: undefined
+	mapSetPlugin_: getOptionalPlugin(PluginMapSet),
+	arrayMethodsPlugin_: getOptionalPlugin(PluginArrayMethods)
 })
 
 export function usePatchesInScope(
