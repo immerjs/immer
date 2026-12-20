@@ -285,9 +285,11 @@ export function enableMapSet() {
 			const state: SetState = this[DRAFT_STATE]
 			assertUnrevoked(state)
 			if (latest(state).size) {
-				prepareSetCopy(state)
+				// Keep an existing copy for live iterators, but don't draft entries
+				// just to discard them when clear() is the first operation.
+				if (state.copy_) state.copy_.clear()
+				else state.copy_ = new Set()
 				markChanged(state)
-				state.copy_!.clear()
 			}
 		}
 
