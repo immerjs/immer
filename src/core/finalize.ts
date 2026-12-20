@@ -199,6 +199,23 @@ export function updateDraftInParent(
 	if (!parent.draftLocations_) {
 		const draftLocations = (parent.draftLocations_ = new Map())
 
+		// Loose object copies only have enumerable properties. Check values
+		// before enumerating keys: replaced children are often gone entirely.
+		const {scope_} = parent
+		if (
+			parentType === ArchType.Object &&
+			!scope_.immer_.useStrictShallowCopy_ &&
+			!Object.getOwnPropertySymbols(parentCopy).length
+		) {
+			const values = Object.values(parentCopy)
+			if (
+				scope_.drafts_.length <= 16
+					? !scope_.drafts_.some(state => values.includes(state.draft_))
+					: !values.some(isDraft)
+			)
+				return
+		}
+
 		// Use `each` which works on Arrays, Maps, and Objects
 		each(parentCopy, (key, value) => {
 			if (isDraft(value)) {

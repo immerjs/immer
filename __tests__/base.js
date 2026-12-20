@@ -31,6 +31,28 @@ vi.setConfig({
 
 const isProd = process.env.NODE_ENV === "production"
 
+test("replacing a drafted property does not read unrelated siblings", () => {
+	const {produce} = new Immer()
+	let reads = 0
+	const sibling = new Proxy(Object.freeze({}), {
+		get(target, key) {
+			reads++
+			return Reflect.get(target, key)
+		}
+	})
+	const base = Object.freeze({item: {value: 1}, sibling})
+	const result = produce(base, draft => {
+		draft.item.value++
+		draft.history = {item: draft.item}
+		draft.item = {value: 3}
+	})
+
+	expect(reads).toBe(0)
+	expect(result.history.item.value).toBe(2)
+	expect(result.item.value).toBe(3)
+	expect(result.sibling).toBe(sibling)
+})
+
 test("immer should have no dependencies", () => {
 	expect(require("../package.json").dependencies).toBeUndefined()
 })
