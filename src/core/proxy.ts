@@ -33,6 +33,7 @@ interface ProxyBaseState extends ImmerBaseState {
 	// here instead of in `copy_` means reading nested data doesn't copy the parent.
 	childKey_?: PropertyKey
 	childDraft_?: Drafted
+	baseIsDraft_: boolean
 }
 
 export interface ProxyObjectState extends ProxyBaseState {
@@ -89,7 +90,8 @@ export function createProxyProxy<T extends Objectish>(
 		// `callbacks` actually gets assigned in `createProxy`
 		callbacks_: undefined as any,
 		childKey_: undefined,
-		childDraft_: undefined
+		childDraft_: undefined,
+		baseIsDraft_: !!(base as any)[DRAFT_STATE]
 	}
 
 	// the traps must target something, a bit like the 'real' base.
@@ -149,7 +151,8 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		// Check for existing draft in modified state.
 		// Assigned values are never drafted. This catches any drafts we created, too.
 		if (
-			value === peek(state.base_, prop) ||
+			value ===
+				(state.baseIsDraft_ ? peek(state.base_, prop) : state.base_[prop]) ||
 			isRelocatedBaseRef(state, prop, value)
 		) {
 			if (!isDraftable(value)) return value
