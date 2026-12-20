@@ -120,12 +120,13 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 	get(state, prop) {
 		if (prop === DRAFT_STATE) return state
 
-		let arrayPlugin = state.scope_.arrayMethodsPlugin_
 		const isArrayWithStringProp =
 			state.type_ === ArchType.Array && typeof prop === "string"
+		let arrayPlugin: typeof state.scope_.arrayMethodsPlugin_
 		// Intercept array methods so that we can override
 		// behavior and skip proxy creation for perf
 		if (isArrayWithStringProp) {
+			arrayPlugin = state.scope_.arrayMethodsPlugin_
 			if (arrayPlugin?.isArrayOperationMethod(prop)) {
 				return arrayPlugin.createMethodInterceptor(state, prop)
 			}
@@ -140,31 +141,31 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		if (
 			state.finalized_ ||
 			value === null ||
-			(typeof value !== "object" && typeof value !== "function") ||
-			!isDraftable(value)
+			(typeof value !== "object" && typeof value !== "function")
 		) {
 			return value
 		}
 
-		// During mutating array operations, defer proxy creation for array elements
-		// This optimization avoids creating unnecessary proxies during sort/reverse
-		if (
-			isArrayWithStringProp &&
-			(state as ProxyArrayState).operationMethod &&
-			arrayPlugin?.isMutatingArrayMethod(
-				(state as ProxyArrayState).operationMethod!
-			) &&
-			isArrayIndex(prop)
-		) {
-			// Return raw value during mutating operations, create proxy only if modified
-			return value
-		}
 		// Check for existing draft in modified state.
 		// Assigned values are never drafted. This catches any drafts we created, too.
 		if (
 			value === peek(state.base_, prop) ||
 			isRelocatedBaseRef(state, prop, value)
 		) {
+			if (!isDraftable(value)) return value
+			// During mutating array operations, defer proxy creation for array elements
+			// This optimization avoids creating unnecessary proxies during sort/reverse
+			if (
+				isArrayWithStringProp &&
+				(state as ProxyArrayState).operationMethod &&
+				arrayPlugin?.isMutatingArrayMethod(
+					(state as ProxyArrayState).operationMethod!
+				) &&
+				isArrayIndex(prop)
+			) {
+				// Return raw value during mutating operations, create proxy only if modified
+				return value
+			}
 			// Ensure array keys are always numbers
 			const childKey = state.type_ === ArchType.Array ? +(prop as string) : prop
 			if (!state.copy_) {
