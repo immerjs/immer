@@ -193,30 +193,33 @@ export function updateDraftInParent(
 	}
 
 	// A replaced draft is often gone entirely. For loose object copies,
-	// search enumerable values before building the full key map. Limit
-	// searches because repeated assignments can outnumber the drafts.
+	// search enumerable values before building the full key map. Repeated
+	// assignments can cause several callbacks for the same missing draft.
 	if (
 		!parent.draftLocations_ &&
 		parentType === ArchType.Object &&
 		!parent.scope_.immer_.useStrictShallowCopy_ &&
 		!Object.getOwnPropertySymbols(parentCopy).length
 	) {
-		const values = Object.values(parentCopy)
-		if (parent.scope_.drafts_.length <= 16) {
-			parent.draftLocations_ = {values_: values, remaining_: 16}
-		} else if (!values.some(isDraft)) {
-			parent.draftLocations_ = new Map()
-			return
+		parent.draftLocations_ = {
+			values_: Object.values(parentCopy),
+			remaining_: 16
 		}
 	}
 
 	if (parent.draftLocations_ && !(parent.draftLocations_ instanceof Map)) {
-		const locationsCache = parent.draftLocations_
-		if (
-			locationsCache.remaining_-- &&
-			!locationsCache.values_.includes(draftValue)
-		)
+		const cache = parent.draftLocations_
+		if (cache.absent_ === draftValue) return
+		if (cache.remaining_ > 0) {
+			cache.remaining_--
+			if (!cache.values_.includes(draftValue)) {
+				cache.absent_ = draftValue
+				return
+			}
+		} else if (!cache.values_.some(isDraft)) {
+			parent.draftLocations_ = new Map()
 			return
+		}
 		parent.draftLocations_ = undefined
 	}
 

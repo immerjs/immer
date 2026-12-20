@@ -35,7 +35,7 @@ export interface ImmerBaseState {
 	callbacks_: ((scope: ImmerScope) => void)[]
 	draftLocations_?:
 		| Map<object, PropertyKey[]>
-		| {values_: unknown[]; remaining_: number}
+		| {values_: unknown[]; remaining_: number; absent_?: object}
 }
 
 export type ImmerState =

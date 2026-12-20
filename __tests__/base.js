@@ -40,8 +40,15 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 			return Reflect.get(target, key)
 		}
 	})
-	const base = Object.freeze({item: {value: 1}, other: {value: 4}, sibling})
+	const list = Array.from({length: 20}, () => ({}))
+	const base = Object.freeze({
+		item: {value: 1},
+		other: {value: 4},
+		sibling,
+		list
+	})
 	const result = produce(base, draft => {
+		draft.list.forEach(item => void item)
 		const other = draft.other
 		draft.item.value++
 		draft.history = {item: draft.item}
@@ -54,6 +61,28 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 	expect(result.item.value).toBe(3)
 	expect(result.other.value).toBe(5)
 	expect(result.sibling).toBe(sibling)
+})
+
+test("overwriting repeated references does not inspect unrelated siblings", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	let reads = 0
+	const sibling = new Proxy(Object.freeze({}), {
+		get(target, key) {
+			reads++
+			return Reflect.get(target, key)
+		}
+	})
+	const result = produce({item: {id: 1}, sibling}, draft => {
+		const item = draft.item
+		for (let i = 0; i < 20; i++) {
+			draft[i] = item
+			draft[i] = null
+		}
+	})
+
+	expect(reads).toBe(0)
+	expect(result[19]).toBeNull()
+	expect(result.item.id).toBe(1)
 })
 
 test("immer should have no dependencies", () => {
