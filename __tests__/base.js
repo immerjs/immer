@@ -31,8 +31,7 @@ vi.setConfig({
 
 const isProd = process.env.NODE_ENV === "production"
 
-test("replacing a drafted property does not read unrelated siblings", () => {
-	const {produce} = new Immer()
+function trackSiblingReads() {
 	let reads = 0
 	const sibling = new Proxy(Object.freeze({}), {
 		get(target, key) {
@@ -40,6 +39,12 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 			return Reflect.get(target, key)
 		}
 	})
+	return {sibling, reads: () => reads}
+}
+
+test("replacing a drafted property does not read unrelated siblings", () => {
+	const {produce} = new Immer()
+	const {sibling, reads} = trackSiblingReads()
 	const list = Array.from({length: 20}, () => ({}))
 	const base = Object.freeze({
 		item: {value: 1},
@@ -56,7 +61,7 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 		other.value++
 	})
 
-	expect(reads).toBe(0)
+	expect(reads()).toBe(0)
 	expect(result.history.item.value).toBe(2)
 	expect(result.item.value).toBe(3)
 	expect(result.other.value).toBe(5)
@@ -65,13 +70,7 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 
 test("overwriting repeated references does not inspect unrelated siblings", () => {
 	const {produce} = new Immer({autoFreeze: false})
-	let reads = 0
-	const sibling = new Proxy(Object.freeze({}), {
-		get(target, key) {
-			reads++
-			return Reflect.get(target, key)
-		}
-	})
+	const {sibling, reads} = trackSiblingReads()
 	const result = produce({item: {id: 1}, sibling}, draft => {
 		const item = draft.item
 		for (let i = 0; i < 20; i++) {
@@ -80,9 +79,24 @@ test("overwriting repeated references does not inspect unrelated siblings", () =
 		}
 	})
 
-	expect(reads).toBe(0)
+	expect(reads()).toBe(0)
 	expect(result[19]).toBeNull()
 	expect(result.item.id).toBe(1)
+})
+
+test("moving a drafted array element does not inspect unrelated elements", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	const {sibling, reads} = trackSiblingReads()
+	const result = produce([{id: 1}, sibling, null], draft => {
+		const item = draft[0]
+		item.id++
+		draft[2] = item
+		draft[0] = null
+	})
+
+	expect(reads()).toBe(0)
+	expect(result[2].id).toBe(2)
+	expect(result[1]).toBe(sibling)
 })
 
 test("immer should have no dependencies", () => {
