@@ -329,6 +329,9 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 	// Iterative so deeply nested data cannot overflow the call stack.
 	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
 	const stack: any[] = [obj]
+	function freezeChild(value: unknown) {
+		if (freezeShallow(value)) stack.push(value)
+	}
 	while (stack.length) {
 		const cur = stack.pop()
 		const type = getArchtype(cur)
@@ -336,23 +339,10 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 			const keys = type === ArchType.Object ? O.keys(cur) : undefined
 			const length = keys ? keys.length : cur.length
 			for (let i = 0; i < length; i++) {
-				const value = cur[keys ? keys[i] : i]
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					freezeShallow(value)
-				)
-					stack.push(value)
+				freezeChild(cur[keys ? keys[i] : i])
 			}
 		} else {
-			cur.forEach((value: unknown) => {
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					freezeShallow(value)
-				)
-					stack.push(value)
-			})
+			cur.forEach(freezeChild)
 		}
 	}
 	return obj
