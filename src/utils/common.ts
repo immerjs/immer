@@ -191,7 +191,7 @@ export let isBoolean = (target: any): target is boolean =>
 
 export function isArrayIndex(value: string | number): value is number | string {
 	const n = +value
-	return Number.isInteger(n) && String(n) === value
+	return n >>> 0 === n && "" + n === "" + value
 }
 
 export let getProxyDraft = <T extends any>(value: T): ImmerState | null => {

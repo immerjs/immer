@@ -24,6 +24,7 @@ import {
 	ProxyArrayState,
 	getArchtype,
 	isArray,
+	isArrayIndex,
 	getPrototypeOf
 } from "../internal"
 
@@ -153,11 +154,6 @@ function isWalkedByFreeze(state: ImmerState, copy: object, key: unknown) {
 				Object.prototype.propertyIsEnumerable.call(copy, key)
 			)
 	}
-}
-
-function isArrayIndex(key: string | number) {
-	const index = +key
-	return index >>> 0 === index && "" + index === "" + key
 }
 
 function markStateFinalized(state: ImmerState) {
