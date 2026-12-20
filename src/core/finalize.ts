@@ -192,29 +192,40 @@ export function updateDraftInParent(
 		}
 	}
 
+	// A replaced draft is often gone entirely. For loose object copies,
+	// search enumerable values before building the full key map. Limit
+	// searches because repeated assignments can outnumber the drafts.
+	if (
+		!parent.draftLocations_ &&
+		parentType === ArchType.Object &&
+		!parent.scope_.immer_.useStrictShallowCopy_ &&
+		!Object.getOwnPropertySymbols(parentCopy).length
+	) {
+		const values = Object.values(parentCopy)
+		if (parent.scope_.drafts_.length <= 16) {
+			parent.draftLocations_ = {values_: values, remaining_: 16}
+		} else if (!values.some(isDraft)) {
+			parent.draftLocations_ = new Map()
+			return
+		}
+	}
+
+	if (parent.draftLocations_ && !(parent.draftLocations_ instanceof Map)) {
+		const locationsCache = parent.draftLocations_
+		if (
+			locationsCache.remaining_-- &&
+			!locationsCache.values_.includes(draftValue)
+		)
+			return
+		parent.draftLocations_ = undefined
+	}
+
 	// Slow path: Build reverse mapping of all children
 	// to their indices in the parent, so that we can
 	// replace all locations where this draft appears.
 	// We only have to build this once per parent.
 	if (!parent.draftLocations_) {
 		const draftLocations = (parent.draftLocations_ = new Map())
-
-		// Loose object copies only have enumerable properties. Check values
-		// before enumerating keys: replaced children are often gone entirely.
-		const {scope_} = parent
-		if (
-			parentType === ArchType.Object &&
-			!scope_.immer_.useStrictShallowCopy_ &&
-			!Object.getOwnPropertySymbols(parentCopy).length
-		) {
-			const values = Object.values(parentCopy)
-			if (
-				scope_.drafts_.length <= 16
-					? !scope_.drafts_.some(state => values.includes(state.draft_))
-					: !values.some(isDraft)
-			)
-				return
-		}
 
 		// Use `each` which works on Arrays, Maps, and Objects
 		each(parentCopy, (key, value) => {

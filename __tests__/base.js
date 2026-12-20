@@ -40,16 +40,19 @@ test("replacing a drafted property does not read unrelated siblings", () => {
 			return Reflect.get(target, key)
 		}
 	})
-	const base = Object.freeze({item: {value: 1}, sibling})
+	const base = Object.freeze({item: {value: 1}, other: {value: 4}, sibling})
 	const result = produce(base, draft => {
+		const other = draft.other
 		draft.item.value++
 		draft.history = {item: draft.item}
 		draft.item = {value: 3}
+		other.value++
 	})
 
 	expect(reads).toBe(0)
 	expect(result.history.item.value).toBe(2)
 	expect(result.item.value).toBe(3)
+	expect(result.other.value).toBe(5)
 	expect(result.sibling).toBe(sibling)
 })
 
