@@ -55,6 +55,17 @@ Environment variables:
 - `rtkq-response-1k` and `rtkq-response-10k` store a newly built API response (1,000 or 10,000 small objects) in the state. The response is built inside the timed function, so every run hands the library new unfrozen data to walk and, with `freeze: true`, deep-freeze. The build cost (~20µs per 1k items) is included for every version.
 - `*-reuse`, `mixed-sequence`, `rtkq-sequence` and `10k-chain10-*` feed each result into the next call, so later steps start from state the library itself produced.
 
+### Redux Toolkit scenarios
+
+`yarn benchmark-rtk` runs a separate script, `rtk-benchmarks.mjs`, with scenarios shaped like everyday Redux Toolkit code. It compares Immer versions only (`immer11`, `immer11AM`, `immer10Perf`, `immer10PerfAM`) and honors `BENCH_FILTER` and `BENCH_VERSIONS`.
+
+- `entity-*` and `sorted-entity-*`: `createEntityAdapter` operations on a normalized `{ids, entities}` state with 1,000 entities. The adapter code follows RTK's unsorted and sorted adapters.
+- `slice-sequence`: ten chained small reducer updates on a todo-app state (field toggles, `find` plus assignment, push, splice).
+- `rtkq-query-lifecycle`: pending and fulfilled updates of an RTK Query cache entry, storing a 1,000-item payload.
+- `rtkq-updateQueryData` and `rtkq-updateQueryData-push`: `produceWithPatches` over cached data, then `applyPatches` with the patches and the inverse patches.
+
+Before timing, the script runs `produce` and `current` over several object shapes. That makes V8's object copy sites megamorphic, as they are in a real app; without it the copies are much faster than in practice and the results mislead.
+
 ### Analyzing CPU Profiles
 
 After running `yarn profile`, you'll get a `.cpuprofile` file. To analyze it:
@@ -67,6 +78,7 @@ yarn analyze-profile your-profile.cpuprofile
 ## What's Included
 
 - **immutability-benchmarks.mjs**: Main benchmark script comparing different Immer versions
+- **rtk-benchmarks.mjs**: Redux Toolkit-style scenarios (entity adapter, slice reducers, RTK Query)
 - **read-cpuprofile.js**: Advanced CPU profile analyzer with sourcemap support
 - **rolldown.config.js**: Bundler configuration that eliminates `process.env` overhead
 
