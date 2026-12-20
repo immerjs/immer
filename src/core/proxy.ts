@@ -22,7 +22,8 @@ import {
 	ENUMERABLE,
 	VALUE,
 	isArray,
-	isArrayIndex
+	isArrayIndex,
+	isIndexKey
 } from "../internal"
 
 interface ProxyBaseState extends ImmerBaseState {
@@ -178,7 +179,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 				}
 				if (state.childKey_ === childKey) return state.childDraft_
 			}
-			prepareCopy(state)
+			prepareCopy(state, prop)
 			const childDraft = createProxy(state.scope_, value, state, childKey)
 
 			return (state.copy_![childKey] = childDraft)
@@ -214,7 +215,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			// special case, if we assigning the original value to a draft, we can ignore the assignment
 			const currentState: ProxyObjectState = current?.[DRAFT_STATE]
 			if (currentState && currentState.base_ === value) {
-				prepareCopy(state)
+				prepareCopy(state, prop)
 				state.copy_![prop] = value
 				// The property still holds its base value, so nothing was assigned
 				// and nothing was deleted. `false` here reads as a deletion later.
@@ -226,7 +227,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 				(value !== undefined || has(state.base_, prop, state.type_))
 			)
 				return true
-			prepareCopy(state)
+			prepareCopy(state, prop)
 			markChanged(state)
 		}
 
@@ -247,7 +248,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		return true
 	},
 	deleteProperty(state, prop: string) {
-		prepareCopy(state)
+		prepareCopy(state, prop)
 		// The `undefined` check is a fast path for pre-existing keys.
 		if (peek(state.base_, prop) !== undefined || prop in state.base_) {
 			state.assigned_!.set(prop, false)
@@ -401,19 +402,22 @@ export function markChanged(state: ImmerState) {
 		const parent: ImmerState | undefined = current.parent_
 		// A parent that only handed out a cached child has no copy yet
 		if (parent && !parent.copy_ && parent.type_ < ArchType.Map)
-			prepareCopy(parent)
+			prepareCopy(parent, current.key_)
 		current = parent
 	}
 }
 
-export function prepareCopy(state: ImmerState) {
+// `key` is a property being read or written. If it is an integer key, the
+// object is probably a lookup table keyed by id, which copies faster another way.
+export function prepareCopy(state: ImmerState, key?: PropertyKey) {
 	if (!state.copy_) {
 		// Actually create the `assigned_` map now that we
 		// know this is a modified draft.
 		state.assigned_ = new Map()
 		state.copy_ = shallowCopy(
 			state.base_,
-			state.scope_.immer_.useStrictShallowCopy_
+			state.scope_.immer_.useStrictShallowCopy_,
+			state.type_ === ArchType.Object && isIndexKey(key)
 		)
 		const childDraft = (state as ProxyState).childDraft_
 		if (childDraft !== undefined) {
