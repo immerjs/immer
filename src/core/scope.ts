@@ -22,7 +22,6 @@ export interface ImmerScope {
 	patchPlugin_?: PatchesPlugin
 	mapSetPlugin_?: MapSetPlugin
 	arrayMethodsPlugin_?: ArrayMethodsPlugin
-	canAutoFreeze_: boolean
 	drafts_: ImmerState[]
 	parent_?: ImmerScope
 	patchListener_?: PatchListener
@@ -43,9 +42,6 @@ let createScope = (
 	drafts_: [],
 	parent_,
 	immer_,
-	// Whenever the modified draft contains a draft from another scope, we
-	// need to prevent auto-freezing so the unowned draft can be finalized.
-	canAutoFreeze_: true,
 	unfinalizedDrafts_: 0,
 	handledSet_: undefined,
 	processedForPatches_: undefined,

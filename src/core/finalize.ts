@@ -97,7 +97,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 
 // we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
 let shouldAutoFreeze = (scope: ImmerScope) =>
-	!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_
+	!scope.parent_ && scope.immer_.autoFreeze_
 
 // Freezes the copy of every modified draft once all finalization callbacks have run.
 // Drafts are visited children first, so a copy is shallow-frozen and only the
