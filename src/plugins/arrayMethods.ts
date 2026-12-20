@@ -336,6 +336,29 @@ export function enableArrayMethods() {
 		state: ProxyArrayState,
 		originalMethod: string
 	) {
+		if (FIND_METHODS.has(originalMethod as NonMutatingArrayMethod)) {
+			// A dedicated closure with fixed parameters is about twice as fast
+			// as going through the generic interceptor below
+			const forward = originalMethod === "find"
+			return function interceptedFind(
+				predicate: (value: any, index: number, array: any[]) => unknown,
+				thisArg?: unknown
+			) {
+				if (state.childDraft_ !== undefined) prepareCopy(state)
+				const source = latest(state)
+				const length = source.length
+				for (
+					let i = forward ? 0 : length - 1;
+					i >= 0 && i < length;
+					i += forward ? 1 : -1
+				) {
+					if (predicate.call(thisArg, source[i], i, source)) {
+						return state.draft_[i]
+					}
+				}
+				return undefined
+			}
+		}
 		return function interceptedMethod(...args: any[]) {
 			// Enter operation mode - this flag tells the proxy's get trap to return
 			// base values instead of creating nested proxies during iteration
@@ -462,22 +485,6 @@ export function enableArrayMethods() {
 			}
 
 			return result
-		}
-
-		if (FIND_METHODS.has(method)) {
-			const predicate = args[0]
-			const thisArg = args[1]
-			const length = source.length
-			const isForward = method === "find"
-			const step = isForward ? 1 : -1
-			const start = isForward ? 0 : length - 1
-
-			for (let i = start; i >= 0 && i < length; i += step) {
-				if (predicate.call(thisArg, source[i], i, source)) {
-					return state.draft_[i]
-				}
-			}
-			return undefined
 		}
 
 		if (method === "slice") {
