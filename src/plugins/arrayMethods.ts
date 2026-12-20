@@ -100,10 +100,9 @@ export type ArrayOperationMethod = MutatingArrayMethod | NonMutatingArrayMethod
 export function enableArrayMethods() {
 	const SHIFTING_METHODS = new Set<MutatingArrayMethod>(["shift", "unshift"])
 
-	const QUEUE_METHODS = new Set<MutatingArrayMethod>(["push", "pop"])
-
 	const RESULT_RETURNING_METHODS = new Set<MutatingArrayMethod>([
-		...QUEUE_METHODS,
+		"push",
+		"pop",
 		...SHIFTING_METHODS
 	])
 
@@ -166,29 +165,9 @@ export function enableArrayMethods() {
 		state.operationMethod = undefined
 	}
 
-	// Shared utility functions for array method handlers
-	function executeArrayMethod<T>(
-		state: ProxyArrayState,
-		operation: () => T,
-		markLength = true
-	): T {
-		prepareCopy(state)
-		const result = operation()
-		markArrayChanged(state, markLength)
-		return result
-	}
-
-	/**
-	 * Marks the array (and its ancestors) as modified after a mutating operation.
-	 *
-	 * Kept separate from `executeArrayMethod` so that operations which turn out to
-	 * be no-ops (e.g. `push()` with no arguments, `splice(i, 0)`, `pop()`/`shift()`
-	 * on an empty array) can prepare a copy but skip marking, preserving Immer's
-	 * structural-sharing guarantee that a change-free producer returns the base.
-	 */
-	function markArrayChanged(state: ProxyArrayState, markLength = true) {
+	function markArrayChanged(state: ProxyArrayState) {
 		markChanged(state)
-		if (markLength) state.assigned_!.set("length", true)
+		state.assigned_!.set("length", true)
 	}
 
 	function markAllIndicesReassigned(state: ProxyArrayState) {
@@ -232,13 +211,13 @@ export function enableArrayMethods() {
 	}
 
 	/**
-	 * Handles mutating operations that add/remove elements (push, pop, shift, unshift, splice).
+	 * Handles mutating operations that add/remove elements (push, pop, shift, unshift).
 	 *
 	 * Operates directly on `state.copy_` without creating per-element proxies.
 	 * For shifting methods (shift, unshift), marks all indices as reassigned since
 	 * indices shift.
 	 *
-	 * @returns For push/pop/shift/unshift: the native method result. For others: the draft.
+	 * @returns The native method result.
 	 */
 	function handleSimpleOperation(
 		state: ProxyArrayState,
@@ -272,18 +251,10 @@ export function enableArrayMethods() {
 			markAllIndicesReassigned(state)
 		}
 
-		// Handle cross-references for newly inserted values.
-		// push appends at the end, unshift inserts at the beginning.
-		if (method === "push") {
-			handleInsertedValues(state, lengthBefore, args)
-		} else if (method === "unshift") {
-			handleInsertedValues(state, 0, args)
+		if (isInsert) {
+			handleInsertedValues(state, method === "push" ? lengthBefore : 0, args)
 		}
-
-		// Return appropriate value based on method
-		return RESULT_RETURNING_METHODS.has(method as MutatingArrayMethod)
-			? result
-			: state.draft_
+		return result
 	}
 
 	/**
@@ -305,15 +276,12 @@ export function enableArrayMethods() {
 		// handleSimpleOperation for why this must run before prepareCopy).
 		if (latest(state).length <= 1) return state.draft_
 
-		return executeArrayMethod(
-			state,
-			() => {
-				;(state.copy_! as any)[method](...args)
-				markAllIndicesReassigned(state)
-				return state.draft_
-			},
-			false
-		) // Don't mark length as changed
+		prepareCopy(state)
+		const copy = state.copy_!
+		copy[method as "sort" | "reverse"](...args)
+		markAllIndicesReassigned(state)
+		markChanged(state)
+		return state.draft_
 	}
 
 	/**
