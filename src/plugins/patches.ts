@@ -199,7 +199,7 @@ export function enablePatches() {
 		const pushReplace = (i: number) => {
 			const copiedItem = copy_[i]
 			const baseItem = base_[i]
-			if (copiedItem === baseItem) return
+			if (sameValueZero(copiedItem, baseItem)) return
 			const childState = copiedItem?.[DRAFT_STATE]
 			if (childState && childState.modified_) {
 				// Skip - let the child generate its own patches
@@ -267,7 +267,7 @@ export function enablePatches() {
 			const origValue = get(base_, key, type_)
 			const value = get(copy_!, key, type_)
 			const op = !assignedValue ? REMOVE : has(base_, key) ? REPLACE : ADD
-			if (origValue === value && op === REPLACE) return
+			if (op === REPLACE && sameValueZero(origValue, value)) return
 			const path = basePath.concat(key as any)
 			patches.push(
 				op === REMOVE
@@ -329,6 +329,10 @@ export function enablePatches() {
 		})
 		for (let j = newInverse.length - 1; j >= 0; j--)
 			inversePatches.push(newInverse[j])
+	}
+
+	function sameValueZero(a: unknown, b: unknown): boolean {
+		return a === b || (Number.isNaN(a) && Number.isNaN(b))
 	}
 
 	function generateReplacementPatches_(

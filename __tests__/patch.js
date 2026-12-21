@@ -983,6 +983,19 @@ runPatchTests("simple replacement", {x: 3}, _d => 4, [
 ])
 
 runPatchTests(
+	"restoring NaN does not emit replacements for object fields or array items",
+	{value: NaN, list: [NaN]},
+	draft => {
+		draft.value = 1
+		draft.list[0] = 1
+		draft.value = NaN
+		draft.list[0] = NaN
+	},
+	[],
+	[]
+)
+
+runPatchTests(
 	"same value replacement - 1",
 	{x: {y: 3}},
 	d => {
