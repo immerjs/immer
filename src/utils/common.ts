@@ -216,8 +216,15 @@ export let getFinalValue = (state: ImmerState): any =>
 
 const arrayValues = Array[PROTOTYPE][Symbol.iterator]
 
+export const isIndexKey = (key: unknown): boolean =>
+	typeof key === "string" && key.charCodeAt(0) - 48 < 10 && isArrayIndex(key)
+
 /*#__PURE__*/
-export function shallowCopy(base: any, strict: StrictMode) {
+export function shallowCopy(
+	base: any,
+	strict: StrictMode,
+	indexKeys?: boolean
+) {
 	if (isMap(base)) {
 		return new Map(base)
 	}
@@ -283,7 +290,26 @@ export function shallowCopy(base: any, strict: StrictMode) {
 		// perform a sloppy copy
 		const proto = getPrototypeOf(base)
 		if (proto !== null && isPlain) {
-			return {...base} // assumption: better inner class optimization than the assign below
+			// Spread and `Object.assign` copy the same own enumerable properties,
+			// but engines optimize them differently, so which one is faster
+			// depends on the keys:
+			// - When the written key is an integer key, assign is consistently
+			//   faster than spread, by a wide margin in V8 and by several times in
+			//   JavaScriptCore. That holds for new, frozen and repeatedly copied
+			//   frozen objects, at every size, including objects that mix named
+			//   and integer keys.
+			// - For named keys, including string ids and GUIDs, neither wins
+			//   across engines. V8 tends to favor assign for small objects and
+			//   JavaScriptCore favors spread, and both cost about the same on
+			//   large tables. Whether the source is frozen doesn't change this.
+			// So we use assign only when the key being written is an index key,
+			// the one cheap signal that wins on every engine we measured. Checking
+			// every key would add a full key scan to each copy.
+			// `__proto__` must be defined, not assigned, so it always uses spread.
+			// `perf-testing/copy-benchmarks.mjs` measures these cases.
+			return indexKeys && !O[PROTOTYPE].hasOwnProperty.call(base, "__proto__")
+				? O.assign({}, base)
+				: {...base}
 		}
 		const obj = O.create(proto)
 		return O.assign(obj, base)

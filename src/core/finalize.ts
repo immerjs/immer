@@ -295,7 +295,7 @@ export function handleCrossReference(
 
 			state.callbacks_.push(function crossReferenceCleanup() {
 				// Update the target location with finalized value
-				prepareCopy(target)
+				prepareCopy(target, key)
 
 				const finalizedValue = getFinalValue(state)
 
