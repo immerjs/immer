@@ -62,8 +62,9 @@ export function getPlugin<K extends keyof Plugins>(
 	return plugin
 }
 
-export let isPluginLoaded = <K extends keyof Plugins>(pluginKey: K): boolean =>
-	!!plugins[pluginKey]
+export function getOptionalPlugin<K extends keyof Plugins>(pluginKey: K) {
+	return plugins[pluginKey]
+}
 
 export let clearPlugin = <K extends keyof Plugins>(pluginKey: K): void => {
 	delete plugins[pluginKey]
