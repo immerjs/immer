@@ -428,9 +428,22 @@ export function handleValue(
 	return target
 }
 
-// Replaces drafts of this scope found anywhere inside a non-draft value.
-// `root` must be draftable and not a draft. Iterative so deep data cannot
-// overflow the call stack.
+// Walks new data that the recipe put into a draft, such as
+// `draft.list = [...draft.list, item]`. Draft copies are finalized by their own
+// callbacks, but a draft can also sit inside a value that was never drafted,
+// and only a walk finds it. Each draft from this scope is replaced by its final
+// value, and when freezing, each new object is frozen as it is visited.
+// `root` must be draftable and not a draft. Uses an explicit stack, so deep
+// data cannot overflow the call stack.
+//
+// Each object takes one of three paths:
+// - Arrays: indexed loop.
+// - Plain objects: for-in loop.
+// - Everything else (Maps, Sets, draftable class instances, and all objects in
+//   strict mode): the generic `each` loop.
+// The first two cover nearly all RTK-style data and avoid the callback and key
+// array that `each` creates per object. Children are pushed without checking
+// whether they are draftable; the check happens when they are popped.
 function walkValue(
 	root: any,
 	rootScope: ImmerScope,
@@ -445,51 +458,68 @@ function walkValue(
 		// so isFrozen alone stops cycles and shared subtrees.
 		if (isFrozen(target) || handledSet?.has(target)) continue
 
-		const targetType = isArray(target)
-			? ArchType.Array
-			: getPrototypeOf(target) === Object.prototype
-				? ArchType.Object
-				: getArchtype(target)
-		if (!strict && targetType < ArchType.Map) {
-			const keys =
-				targetType === ArchType.Object ? Object.keys(target) : undefined
-			const length = keys ? keys.length : target.length
-			let hasObjects = false
-			for (let i = 0; i < length; i++) {
-				const key = keys ? keys[i] : i
-				const value = target[key]
-				if (
-					value === null ||
-					(typeof value !== "object" && typeof value !== "function")
-				)
-					continue
-				hasObjects = true
-				const state: ImmerState | undefined = value[DRAFT_STATE]
-				if (state) {
-					if (isSameScope(state, rootScope)) {
-						const finalValue = getFinalValue(state)
-						target[key] = finalValue
-						markStateFinalized(state)
-						// target is frozen below, so the final deep freeze will not reach an
-						// unmodified draft's base through it. Modified copies are frozen in
-						// freezeDraftCopies.
-						if (doFreeze && !state.modified_) stack.push(finalValue)
+		if (!strict) {
+			// Both loops below: skip primitives, replace drafts from this scope,
+			// leave drafts from an outer produce alone, and push other objects.
+			if (isArray(target)) {
+				const length = target.length
+				let hasObjects = false
+				for (let i = 0; i < length; i++) {
+					const value = target[i]
+					if (value === null || typeof value !== "object") continue
+					hasObjects = true
+					const state: ImmerState | undefined = value[DRAFT_STATE]
+					if (state) {
+						if (isSameScope(state, rootScope)) {
+							const finalValue = getFinalValue(state)
+							target[i] = finalValue
+							markStateFinalized(state)
+							// target is frozen below, so the final deep freeze will not reach an
+							// unmodified draft's base through it. Modified copies are frozen in
+							// freezeDraftCopies.
+							if (doFreeze && !state.modified_) stack.push(finalValue)
+						}
+					} else {
+						stack.push(value)
 					}
-				} else if (
-					isArray(value) ||
-					getPrototypeOf(value) === Object.prototype ||
-					isDraftable(value)
-				) {
-					stack.push(value)
 				}
+				// A small object with no nested objects is cheaper to walk again than
+				// to track, and cannot be part of a cycle.
+				if (handledSet && (hasObjects || length > 8)) handledSet.add(target)
+				if (doFreeze) Object.freeze(target)
+				continue
 			}
-			// A small object with no nested objects is cheaper to walk again than
-			// to track, and cannot be part of a cycle.
-			if (handledSet && (hasObjects || length > 8)) handledSet.add(target)
-			if (doFreeze) Object.freeze(target)
-			continue
+
+			if (getPrototypeOf(target) === Object.prototype) {
+				let hasObjects = false
+				let count = 0
+				for (const key in target) {
+					count++
+					const value = target[key]
+					if (value === null || typeof value !== "object") continue
+					hasObjects = true
+					const state: ImmerState | undefined = value[DRAFT_STATE]
+					if (state) {
+						if (isSameScope(state, rootScope)) {
+							const finalValue = getFinalValue(state)
+							target[key] = finalValue
+							markStateFinalized(state)
+							if (doFreeze && !state.modified_) stack.push(finalValue)
+						}
+					} else {
+						stack.push(value)
+					}
+				}
+				if (handledSet && (hasObjects || count > 8)) handledSet.add(target)
+				if (doFreeze) Object.freeze(target)
+				continue
+			}
+
+			// Immer does not look inside class instances without [immerable].
+			if (!isDraftable(target)) continue
 		}
 
+		const targetType = getArchtype(target)
 		// Rebuild Sets from a snapshot so replaced drafts do not remain in the Set
 		// and insertion order is preserved when finalized values are added.
 		handledSet?.add(target)
