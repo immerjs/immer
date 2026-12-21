@@ -171,8 +171,24 @@ let isSameScope = (state: ImmerState, rootScope: ImmerScope) =>
 // A reusable empty array to avoid allocations
 const EMPTY_LOCATIONS_RESULT: (string | symbol | number)[] = []
 
-// Updates all references to a draft in its parent to the finalized value.
-// This handles cases where the same draft appears multiple times in the parent, or has been moved around.
+// When a child draft is finalized, its parent's copy may still hold the draft
+// proxy. This swaps it for the child's final value. The child knows the key it
+// was created under, but the recipe may have moved it, stored it under several
+// keys, or replaced it, so a miss at that key means searching the parent.
+// A full search reads every key of the parent, which dominates the cost of a
+// small update to a large object or array, so cheaper checks run first:
+// - Still at the original key: set it there and stop.
+// - Array parent, 16 or fewer drafts in the scope: replace every occurrence
+//   with a native indexOf loop. After 4 searches, use the key map below.
+// - Plain object parent (loose iteration, no symbol keys): check a snapshot of
+//   Object.values() taken on the first miss.
+//   - Not in it: the draft was replaced, so stop. The last miss is cached,
+//     because repeated assignments can report the same draft more than once.
+//   - In it: the draft was moved, so use the key map below.
+//   - After 16 searches: stop for good if the snapshot holds no drafts,
+//     otherwise use the key map below.
+// - Otherwise: build a map from each draft to its keys, once per parent, and
+//   set every key the draft is under.
 export function updateDraftInParent(
 	parent: ImmerState,
 	draftValue: any,
@@ -192,10 +208,57 @@ export function updateDraftInParent(
 		}
 	}
 
-	// Slow path: Build reverse mapping of all children
-	// to their indices in the parent, so that we can
-	// replace all locations where this draft appears.
-	// We only have to build this once per parent.
+	// With many drafts, one key map is cheaper than many indexOf scans.
+	if (
+		parentType === ArchType.Array &&
+		!parent.draftLocations_ &&
+		parent.scope_.drafts_.length <= 16
+	) {
+		parent.draftLocations_ = {values_: parentCopy, remaining_: 4}
+	}
+
+	if (
+		!parent.draftLocations_ &&
+		parentType === ArchType.Object &&
+		!parent.scope_.immer_.useStrictShallowCopy_ &&
+		!Object.getOwnPropertySymbols(parentCopy).length
+	) {
+		parent.draftLocations_ = {
+			values_: Object.values(parentCopy),
+			remaining_: 16
+		}
+	}
+
+	if (parent.draftLocations_ && !(parent.draftLocations_ instanceof Map)) {
+		const cache = parent.draftLocations_
+		if (cache.absent_ === draftValue) return
+		if (cache.remaining_ > 0) {
+			cache.remaining_--
+			if (parentType === ArchType.Array) {
+				let from = 0
+				while (
+					(from = Array.prototype.indexOf.call(
+						parentCopy,
+						draftValue,
+						from
+					)) !== -1
+				) {
+					parentCopy[from++] = finalizedValue
+				}
+				return
+			}
+			if (!cache.values_.includes(draftValue)) {
+				cache.absent_ = draftValue
+				return
+			}
+		} else if (parentType === ArchType.Object && !cache.values_.some(isDraft)) {
+			parent.draftLocations_ = new Map()
+			return
+		}
+		parent.draftLocations_ = undefined
+	}
+
+	// Slow path: map every draft in the parent to the keys it is under.
 	if (!parent.draftLocations_) {
 		const draftLocations = (parent.draftLocations_ = new Map())
 
