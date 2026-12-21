@@ -66,6 +66,10 @@ Environment variables:
 
 Before timing, the script runs `produce` and `current` over several object shapes. That makes V8's object copy sites megamorphic, as they are in a real app; without it the copies are much faster than in practice and the results mislead.
 
+### Object copy microbenchmarks
+
+`yarn benchmark-copy` runs `copy-benchmarks.mjs`, which times object spread against `Object.assign({}, base)`, the two ways `shallowCopy` copies a plain object. It doesn't import Immer, so it needs no build, and it runs under Bun as well (`bun copy-benchmarks.mjs`) to compare JavaScriptCore with V8. Cases cover integer, string id, GUID, named and mixed keys at 4 to 10,000 keys, for new, frozen and repeatedly copied frozen sources. `COPY_FILTER` takes a regex matched against names like `int|1000|chain`. It uses the same kind of polymorphic warmup as the Redux Toolkit scenarios.
+
 ### Analyzing CPU Profiles
 
 After running `yarn profile`, you'll get a `.cpuprofile` file. To analyze it:
@@ -79,6 +83,7 @@ yarn analyze-profile your-profile.cpuprofile
 
 - **immutability-benchmarks.mjs**: Main benchmark script comparing different Immer versions
 - **rtk-benchmarks.mjs**: Redux Toolkit-style scenarios (entity adapter, slice reducers, RTK Query)
+- **copy-benchmarks.mjs**: Spread vs `Object.assign` object copy microbenchmarks
 - **read-cpuprofile.js**: Advanced CPU profile analyzer with sourcemap support
 - **rolldown.config.js**: Bundler configuration that eliminates `process.env` overhead
 

@@ -7,6 +7,7 @@
     "benchmark": "cross-env NO_COLOR=true node --expose-gc --enable-source-maps dist/immutability-benchmarks.js",
     "build": "rolldown -c rolldown.config.js",
     "benchmark-rtk": "cross-env NO_COLOR=true node --expose-gc --enable-source-maps dist/rtk-benchmarks.js",
+    "benchmark-copy": "node --expose-gc copy-benchmarks.mjs",
     "profile": "node --cpu-prof --expose-gc dist/immutability-benchmarks.js",
     "analyze-profile": "node read-cpuprofile.js",
     "build-immer": "cd .. && yarn build",
