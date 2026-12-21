@@ -24,6 +24,7 @@ import {
 	ProxyArrayState,
 	getArchtype,
 	isArray,
+	isArrayIndex,
 	getPrototypeOf
 } from "../internal"
 
@@ -97,7 +98,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 
 // we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
 let shouldAutoFreeze = (scope: ImmerScope) =>
-	!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_
+	!scope.parent_ && scope.immer_.autoFreeze_
 
 // Freezes the copy of every modified draft once all finalization callbacks have run.
 // Drafts are visited children first, so a copy is shallow-frozen and only the
@@ -153,11 +154,6 @@ function isWalkedByFreeze(state: ImmerState, copy: object, key: unknown) {
 				Object.prototype.propertyIsEnumerable.call(copy, key)
 			)
 	}
-}
-
-function isArrayIndex(key: string | number) {
-	const index = +key
-	return index >>> 0 === index && "" + index === "" + key
 }
 
 function markStateFinalized(state: ImmerState) {
