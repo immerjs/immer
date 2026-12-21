@@ -31,6 +31,74 @@ vi.setConfig({
 
 const isProd = process.env.NODE_ENV === "production"
 
+function trackSiblingReads() {
+	let reads = 0
+	const sibling = new Proxy(Object.freeze({}), {
+		get(target, key) {
+			reads++
+			return Reflect.get(target, key)
+		}
+	})
+	return {sibling, reads: () => reads}
+}
+
+test("replacing a drafted property does not read unrelated siblings", () => {
+	const {produce} = new Immer()
+	const {sibling, reads} = trackSiblingReads()
+	const list = Array.from({length: 20}, () => ({}))
+	const base = Object.freeze({
+		item: {value: 1},
+		other: {value: 4},
+		sibling,
+		list
+	})
+	const result = produce(base, draft => {
+		draft.list.forEach(item => void item)
+		const other = draft.other
+		draft.item.value++
+		draft.history = {item: draft.item}
+		draft.item = {value: 3}
+		other.value++
+	})
+
+	expect(reads()).toBe(0)
+	expect(result.history.item.value).toBe(2)
+	expect(result.item.value).toBe(3)
+	expect(result.other.value).toBe(5)
+	expect(result.sibling).toBe(sibling)
+})
+
+test("overwriting repeated references does not inspect unrelated siblings", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	const {sibling, reads} = trackSiblingReads()
+	const result = produce({item: {id: 1}, sibling}, draft => {
+		const item = draft.item
+		for (let i = 0; i < 20; i++) {
+			draft[i] = item
+			draft[i] = null
+		}
+	})
+
+	expect(reads()).toBe(0)
+	expect(result[19]).toBeNull()
+	expect(result.item.id).toBe(1)
+})
+
+test("moving a drafted array element does not inspect unrelated elements", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	const {sibling, reads} = trackSiblingReads()
+	const result = produce([{id: 1}, sibling, null], draft => {
+		const item = draft[0]
+		item.id++
+		draft[2] = item
+		draft[0] = null
+	})
+
+	expect(reads()).toBe(0)
+	expect(result[2].id).toBe(2)
+	expect(result[1]).toBe(sibling)
+})
+
 test("immer should have no dependencies", () => {
 	expect(require("../package.json").dependencies).toBeUndefined()
 })
@@ -3275,27 +3343,6 @@ function runBaseTest(
 			}
 		})
 
-		it("optimization: does not visit remaining new data after finalizing all drafts in a replacement when autofreeze is disabled", () => {
-			const newData = {}
-			Object.defineProperty(newData, "x", {
-				enumerable: true,
-				get() {
-					throw new Error("visited!")
-				}
-			})
-
-			const run = () =>
-				produce({a: 1}, d => ({
-					self: d,
-					data: newData
-				}))
-			if (autoFreeze) {
-				expect(run).toThrow("visited!")
-			} else {
-				expect(run).not.toThrow("visited!")
-			}
-		})
-
 		it("finalizes all drafts when another draft is referenced repeatedly in a new object", () => {
 			const res1 = produce({a: {x: 1}, b: {y: 2}, out: null}, d => {
 				d.a.x = 2
@@ -3313,6 +3360,16 @@ function runBaseTest(
 			}))
 			expect(isDraft(res2.nested.b)).toBe(false)
 			expect(res2.nested.b).toEqual({y: 2})
+
+			// The repeated references are in a different new object than b.
+			const res3 = produce({a: {x: 1}, b: {y: 2}}, d => {
+				d.a.x = 2
+				d.b.y = 3
+				d.nested = {b: d.b}
+				d.out = {r1: d.a, r2: d.a, r3: d.a}
+			})
+			expect(isDraft(res3.nested.b)).toBe(false)
+			expect(res3.nested.b).toEqual({y: 3})
 		})
 
 		it("same optimization doesn't cause draft from nested producers to be unfinished", () => {

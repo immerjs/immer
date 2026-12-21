@@ -47,65 +47,66 @@ export function enablePatches() {
 		)
 	}
 
-	function getPath(state: ImmerState, path: PatchPath = []): PatchPath | null {
-		// Step 1: Check if state has a stored key
-		if (state.key_ !== undefined) {
-			// Step 2: Validate the key is still valid in parent
+	function getPath(target: ImmerState, path: PatchPath = []): PatchPath | null {
+		let state = target
+		while (true) {
+			// Step 1: Check if state has a stored key
+			if (state.key_ !== undefined) {
+				// Step 2: Validate the key is still valid in parent
 
-			const parentCopy = state.parent_!.copy_ ?? state.parent_!.base_
-			const proxyDraft = getProxyDraft(get(parentCopy, state.key_!))
-			const valueAtKey = get(parentCopy, state.key_!)
+				const parentCopy = state.parent_!.copy_ ?? state.parent_!.base_
+				const proxyDraft = getProxyDraft(get(parentCopy, state.key_!))
+				const valueAtKey = get(parentCopy, state.key_!)
 
-			if (valueAtKey === undefined) {
-				return null
+				if (valueAtKey === undefined) {
+					return null
+				}
+
+				// Check if the value at the key is still related to this draft
+				// It should be either the draft itself or the copy. The base means the
+				// original value was written back, which discards this draft's changes
+				if (valueAtKey !== state.draft_ && valueAtKey !== state.copy_) {
+					return null // Value was replaced with something else
+				}
+				if (proxyDraft != null && proxyDraft.base_ !== state.base_) {
+					return null // Different draft
+				}
+
+				// Step 3: Handle Set case specially
+				const isSet = state.parent_!.type_ === ArchType.Set
+				let key: string | number
+
+				if (isSet) {
+					// For Sets, find the index in the drafts_ map
+					const setParent = state.parent_ as SetState
+					key = Array.from(setParent.drafts_.keys()).indexOf(state.key_)
+				} else {
+					key = state.key_ as string | number
+				}
+
+				// Step 4: Validate key still exists in parent
+				if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
+					return null // Key deleted
+				}
+
+				// Once an array's elements have been shifted or reordered, a child's index
+				// no longer matches its position in the base. The array generates a patch
+				// for every index that changed (carrying the finalized child), so a nested
+				// patch at the child's new index is redundant and, for an index past the
+				// base length, points at a path that does not exist yet when it is applied.
+				if (
+					state.parent_!.type_ === ArchType.Array &&
+					(state.parent_ as ProxyArrayState).allIndicesReassigned_
+				) {
+					return null
+				}
+
+				// Step 5: Add key to path
+				path.push(key)
 			}
 
-			// Check if the value at the key is still related to this draft
-			// It should be either the draft itself or the copy. The base means the
-			// original value was written back, which discards this draft's changes
-			if (valueAtKey !== state.draft_ && valueAtKey !== state.copy_) {
-				return null // Value was replaced with something else
-			}
-			if (proxyDraft != null && proxyDraft.base_ !== state.base_) {
-				return null // Different draft
-			}
-
-			// Step 3: Handle Set case specially
-			const isSet = state.parent_!.type_ === ArchType.Set
-			let key: string | number
-
-			if (isSet) {
-				// For Sets, find the index in the drafts_ map
-				const setParent = state.parent_ as SetState
-				key = Array.from(setParent.drafts_.keys()).indexOf(state.key_)
-			} else {
-				key = state.key_ as string | number
-			}
-
-			// Step 4: Validate key still exists in parent
-			if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
-				return null // Key deleted
-			}
-
-			// Once an array's elements have been shifted or reordered, a child's index
-			// no longer matches its position in the base. The array generates a patch
-			// for every index that changed (carrying the finalized child), so a nested
-			// patch at the child's new index is redundant and, for an index past the
-			// base length, points at a path that does not exist yet when it is applied.
-			if (
-				state.parent_!.type_ === ArchType.Array &&
-				(state.parent_ as ProxyArrayState).allIndicesReassigned_
-			) {
-				return null
-			}
-
-			// Step 5: Add key to path
-			path.push(key)
-		}
-
-		// Step 6: Recurse to parent if exists
-		if (state.parent_) {
-			return getPath(state.parent_, path)
+			if (!state.parent_) break
+			state = state.parent_
 		}
 
 		// Step 7: At root - reverse path and validate
@@ -194,34 +195,44 @@ export function enablePatches() {
 			;[patches, inversePatches] = [inversePatches, patches]
 		}
 
-		const allReassigned = state.allIndicesReassigned_ === true
-
-		// Process replaced indices.
-		for (let i = 0; i < base_.length; i++) {
+		const baseLength = base_.length
+		const pushReplace = (i: number) => {
 			const copiedItem = copy_[i]
 			const baseItem = base_[i]
-
-			const isAssigned = allReassigned || assigned_?.get(i.toString())
-			if (isAssigned && copiedItem !== baseItem) {
-				const childState = copiedItem?.[DRAFT_STATE]
-				if (childState && childState.modified_) {
-					// Skip - let the child generate its own patches
-					continue
-				}
-				const path = basePath.concat([i])
-				patches.push({
-					op: REPLACE,
-					path,
-					// Need to maybe clone it, as it can in fact be the original value
-					// due to the base/copy inversion at the start of this function
-					value: clonePatchValueIfNeeded(copiedItem)
-				})
-				inversePatches.push({
-					op: REPLACE,
-					path,
-					value: clonePatchValueIfNeeded(baseItem)
-				})
+			if (copiedItem === baseItem) return
+			const childState = copiedItem?.[DRAFT_STATE]
+			if (childState && childState.modified_) {
+				// Skip - let the child generate its own patches
+				return
 			}
+			const path = basePath.concat([i])
+			patches.push({
+				op: REPLACE,
+				path,
+				// Need to maybe clone it, as it can in fact be the original value
+				// due to the base/copy inversion at the start of this function
+				value: clonePatchValueIfNeeded(copiedItem)
+			})
+			inversePatches.push({
+				op: REPLACE,
+				path,
+				value: clonePatchValueIfNeeded(baseItem)
+			})
+		}
+
+		// Process replaced indices.
+		if (state.allIndicesReassigned_ === true) {
+			for (let i = 0; i < baseLength; i++) pushReplace(i)
+		} else if (assigned_) {
+			// Visit only the assigned indices, in ascending order, instead of
+			// scanning the whole array
+			const indices: number[] = []
+			assigned_.forEach((isAssigned, key) => {
+				const i = +key
+				if (isAssigned && i < baseLength && "" + i === key) indices.push(i)
+			})
+			if (indices.length > 1) indices.sort((x, y) => x - y)
+			for (let j = 0; j < indices.length; j++) pushReplace(indices[j])
 		}
 
 		// Process added indices.
@@ -257,7 +268,7 @@ export function enablePatches() {
 			const value = get(copy_!, key, type_)
 			const op = !assignedValue ? REMOVE : has(base_, key) ? REPLACE : ADD
 			if (origValue === value && op === REPLACE) return
-			const path = basePath.concat(key as any)
+			const path = basePath.concat([key])
 			patches.push(
 				op === REMOVE
 					? {op, path}
@@ -280,6 +291,7 @@ export function enablePatches() {
 		inversePatches: Patch[]
 	) {
 		let {base_, copy_} = state
+		const newInverse: Patch[] = []
 
 		let i = 0
 		base_.forEach((value: any) => {
@@ -290,7 +302,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: ADD,
 					path,
 					value
@@ -307,7 +319,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: REMOVE,
 					path,
 					value
@@ -315,6 +327,8 @@ export function enablePatches() {
 			}
 			i++
 		})
+		for (let j = newInverse.length - 1; j >= 0; j--)
+			inversePatches.push(newInverse[j])
 	}
 
 	function generateReplacementPatches_(
