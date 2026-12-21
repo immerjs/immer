@@ -6,6 +6,8 @@
   "scripts": {
     "benchmark": "cross-env NO_COLOR=true node --expose-gc --enable-source-maps dist/immutability-benchmarks.js",
     "build": "rolldown -c rolldown.config.js",
+    "benchmark-rtk": "cross-env NO_COLOR=true node --expose-gc --enable-source-maps dist/rtk-benchmarks.js",
+    "benchmark-copy": "node --expose-gc copy-benchmarks.mjs",
     "profile": "node --cpu-prof --expose-gc dist/immutability-benchmarks.js",
     "analyze-profile": "node read-cpuprofile.js",
     "build-immer": "cd .. && yarn build",
@@ -16,6 +18,7 @@
   "dependencies": {
     "cross-env": "^7.0.3",
     "immer10": "npm:immer@10",
+    "immer11": "npm:immer@11",
     "immer5": "npm:immer@5",
     "immer6": "npm:immer@6",
     "immer7": "npm:immer@7",
@@ -23,7 +26,7 @@
     "immer9": "npm:immer@9",
     "limu": "^4.1.1",
     "mitata": "^1.0.34",
-    "mutative": "^1.3.0",
+    "mutative": "^2.0.2",
     "mutative-compat": "^0.1.2",
     "pprof-format": "^2.2.1",
     "source-map": "^0.7.4",

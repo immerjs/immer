@@ -99,10 +99,9 @@ export type ArrayOperationMethod = MutatingArrayMethod | NonMutatingArrayMethod
 export function enableArrayMethods() {
 	const SHIFTING_METHODS = new Set<MutatingArrayMethod>(["shift", "unshift"])
 
-	const QUEUE_METHODS = new Set<MutatingArrayMethod>(["push", "pop"])
-
 	const RESULT_RETURNING_METHODS = new Set<MutatingArrayMethod>([
-		...QUEUE_METHODS,
+		"push",
+		"pop",
 		...SHIFTING_METHODS
 	])
 
@@ -165,34 +164,13 @@ export function enableArrayMethods() {
 		state.operationMethod = undefined
 	}
 
-	// Shared utility functions for array method handlers
-	function executeArrayMethod<T>(
-		state: ProxyArrayState,
-		operation: () => T,
-		markLength = true
-	): T {
-		prepareCopy(state)
-		const result = operation()
-		markArrayChanged(state, markLength)
-		return result
-	}
-
-	/**
-	 * Marks the array (and its ancestors) as modified after a mutating operation.
-	 *
-	 * Kept separate from `executeArrayMethod` so that operations which turn out to
-	 * be no-ops (e.g. `push()` with no arguments, `splice(i, 0)`, `pop()`/`shift()`
-	 * on an empty array) can prepare a copy but skip marking, preserving Immer's
-	 * structural-sharing guarantee that a change-free producer returns the base.
-	 */
-	function markArrayChanged(state: ProxyArrayState, markLength = true) {
+	function markArrayChanged(state: ProxyArrayState) {
 		markChanged(state)
-		if (markLength) state.assigned_!.set("length", true)
+		state.assigned_!.set("length", true)
 	}
 
 	function markAllIndicesReassigned(state: ProxyArrayState) {
 		state.allIndicesReassigned_ = true
-		state.baseRefs_ = new Set(state.base_)
 	}
 
 	function normalizeSliceIndex(index: number, length: number): number {
@@ -232,13 +210,13 @@ export function enableArrayMethods() {
 	}
 
 	/**
-	 * Handles mutating operations that add/remove elements (push, pop, shift, unshift, splice).
+	 * Handles mutating operations that add/remove elements (push, pop, shift, unshift).
 	 *
 	 * Operates directly on `state.copy_` without creating per-element proxies.
 	 * For shifting methods (shift, unshift), marks all indices as reassigned since
 	 * indices shift.
 	 *
-	 * @returns For push/pop/shift/unshift: the native method result. For others: the draft.
+	 * @returns The native method result.
 	 */
 	function handleSimpleOperation(
 		state: ProxyArrayState,
@@ -272,18 +250,10 @@ export function enableArrayMethods() {
 			markAllIndicesReassigned(state)
 		}
 
-		// Handle cross-references for newly inserted values.
-		// push appends at the end, unshift inserts at the beginning.
-		if (method === "push") {
-			handleInsertedValues(state, lengthBefore, args)
-		} else if (method === "unshift") {
-			handleInsertedValues(state, 0, args)
+		if (isInsert) {
+			handleInsertedValues(state, method === "push" ? lengthBefore : 0, args)
 		}
-
-		// Return appropriate value based on method
-		return RESULT_RETURNING_METHODS.has(method as MutatingArrayMethod)
-			? result
-			: state.draft_
+		return result
 	}
 
 	/**
@@ -305,15 +275,12 @@ export function enableArrayMethods() {
 		// handleSimpleOperation for why this must run before prepareCopy).
 		if (latest(state).length <= 1) return state.draft_
 
-		return executeArrayMethod(
-			state,
-			() => {
-				;(state.copy_! as any)[method](...args)
-				markAllIndicesReassigned(state)
-				return state.draft_
-			},
-			false
-		) // Don't mark length as changed
+		prepareCopy(state)
+		const copy = state.copy_!
+		copy[method as "sort" | "reverse"](...args)
+		markAllIndicesReassigned(state)
+		markChanged(state)
+		return state.draft_
 	}
 
 	/**
@@ -336,10 +303,37 @@ export function enableArrayMethods() {
 		state: ProxyArrayState,
 		originalMethod: string
 	) {
+		if (FIND_METHODS.has(originalMethod as NonMutatingArrayMethod)) {
+			// A dedicated closure with fixed parameters is about twice as fast
+			// as going through the generic interceptor below
+			const forward = originalMethod === "find"
+			return function interceptedFind(
+				predicate: (value: any, index: number, array: any[]) => unknown,
+				thisArg?: unknown
+			) {
+				if (state.childDraft_ !== undefined) prepareCopy(state)
+				const source = latest(state)
+				const length = source.length
+				for (
+					let i = forward ? 0 : length - 1;
+					i >= 0 && i < length;
+					i += forward ? 1 : -1
+				) {
+					if (predicate.call(thisArg, source[i], i, source)) {
+						return state.draft_[i]
+					}
+				}
+				return undefined
+			}
+		}
+		if (!isMutatingArrayMethod(originalMethod)) {
+			const method = originalMethod as NonMutatingArrayMethod
+			return function interceptedNonMutating(...args: any[]) {
+				return handleNonMutatingOperation(state, method, args)
+			}
+		}
 		return function interceptedMethod(...args: any[]) {
-			// Enter operation mode - this flag tells the proxy's get trap to return
-			// base values instead of creating nested proxies during iteration
-			const method = originalMethod as ArrayOperationMethod
+			const method = originalMethod
 			if (method === "splice") {
 				// Splice arguments can coerce or mutate the array. Let the native
 				// method read through the proxy without normalizing them twice.
@@ -364,21 +358,18 @@ export function enableArrayMethods() {
 					}
 				}
 			}
+
+			// Enter operation mode - this flag tells the proxy's get trap to return
+			// base values instead of creating nested proxies during iteration
 			enterOperation(state, method)
 
 			try {
-				// Check if this is a mutating method
-				if (isMutatingArrayMethod(method)) {
-					// Direct method dispatch - no configuration lookup needed
-					if (RESULT_RETURNING_METHODS.has(method)) {
-						return handleSimpleOperation(state, method, args)
-					}
-					if (REORDERING_METHODS.has(method)) {
-						return handleReorderingOperation(state, method, args)
-					}
-				} else {
-					// Handle non-mutating methods
-					return handleNonMutatingOperation(state, method, args)
+				// Direct method dispatch - no configuration lookup needed
+				if (RESULT_RETURNING_METHODS.has(method)) {
+					return handleSimpleOperation(state, method, args)
+				}
+				if (REORDERING_METHODS.has(method)) {
+					return handleReorderingOperation(state, method, args)
 				}
 			} finally {
 				// Always exit operation mode - must be in finally to handle exceptions
@@ -418,6 +409,9 @@ export function enableArrayMethods() {
 		method: NonMutatingArrayMethod,
 		args: any[]
 	) {
+		// Searches like indexOf compare against drafts, so a child draft held
+		// outside `copy_` has to be moved into it first
+		if (state.childDraft_ !== undefined) prepareCopy(state)
 		const source = latest(state)
 
 		// Methods that return arrays with selected items - need to return drafts
@@ -436,22 +430,6 @@ export function enableArrayMethods() {
 			}
 
 			return result
-		}
-
-		if (FIND_METHODS.has(method)) {
-			const predicate = args[0]
-			const thisArg = args[1]
-			const length = source.length
-			const isForward = method === "find"
-			const step = isForward ? 1 : -1
-			const start = isForward ? 0 : length - 1
-
-			for (let i = start; i >= 0 && i < length; i += step) {
-				if (predicate.call(thisArg, source[i], i, source)) {
-					return state.draft_[i]
-				}
-			}
-			return undefined
 		}
 
 		if (method === "slice") {

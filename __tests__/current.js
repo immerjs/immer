@@ -140,10 +140,10 @@ function runTests(name) {
 				expect(isDraft(c.z)).toBe(false)
 				expect(isDraft(c.z.nested)).toBe(false)
 				expect(isDraft(c.z.nested.z)).toBe(false)
-				// this works only with frozen objects, otherwise no way to tell if this was
-				// a new object that was added during the recipe, that might contain drafts.
-				// the recipe or not
-				expect(c.w).not.toBe(base.w)
+				// untouched children of a draft are still the base objects, so they hold no drafts
+				expect(c.w).toBe(base.w)
+				// a new object added during the recipe is copied, since it might contain drafts
+				expect(c.z).not.toBe(draft.z)
 				// was frozen, so recyclable
 				expect(c.ww).toBe(base.ww)
 			})
