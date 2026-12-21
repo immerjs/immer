@@ -33,6 +33,7 @@ interface ProxyBaseState extends ImmerBaseState {
 	// here instead of in `copy_` means reading nested data doesn't copy the parent.
 	childKey_?: PropertyKey
 	childDraft_?: Drafted
+	baseIsDraft_: boolean
 }
 
 export interface ProxyObjectState extends ProxyBaseState {
@@ -89,7 +90,8 @@ export function createProxyProxy<T extends Objectish>(
 		// `callbacks` actually gets assigned in `createProxy`
 		callbacks_: undefined as any,
 		childKey_: undefined,
-		childDraft_: undefined
+		childDraft_: undefined,
+		baseIsDraft_: !!(base as any)[DRAFT_STATE]
 	}
 
 	// the traps must target something, a bit like the 'real' base.
@@ -120,19 +122,16 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 	get(state, prop) {
 		if (prop === DRAFT_STATE) return state
 
-		let arrayPlugin = state.scope_.arrayMethodsPlugin_
-		const isArrayWithStringProp =
-			state.type_ === ArchType.Array && typeof prop === "string"
-		// Intercept array methods so that we can override
-		// behavior and skip proxy creation for perf
-		if (isArrayWithStringProp) {
-			if (arrayPlugin?.isArrayOperationMethod(prop)) {
-				return arrayPlugin.createMethodInterceptor(state, prop)
-			}
-		}
-
 		const source = latest(state)
 		if (!hasOwn.call(source, prop)) {
+			// Intercept array methods so that we can override
+			// behavior and skip proxy creation for perf
+			if (state.type_ === ArchType.Array && typeof prop === "string") {
+				const arrayPlugin = state.scope_.arrayMethodsPlugin_
+				if (arrayPlugin?.isArrayOperationMethod(prop)) {
+					return arrayPlugin.createMethodInterceptor(state, prop)
+				}
+			}
 			// non-existing or non-own property...
 			return readPropFromProto(state, source, prop)
 		}
@@ -140,31 +139,30 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		if (
 			state.finalized_ ||
 			value === null ||
-			(typeof value !== "object" && typeof value !== "function") ||
-			!isDraftable(value)
+			(typeof value !== "object" && typeof value !== "function")
 		) {
 			return value
 		}
 
-		// During mutating array operations, defer proxy creation for array elements
-		// This optimization avoids creating unnecessary proxies during sort/reverse
-		if (
-			isArrayWithStringProp &&
-			(state as ProxyArrayState).operationMethod &&
-			arrayPlugin?.isMutatingArrayMethod(
-				(state as ProxyArrayState).operationMethod!
-			) &&
-			isArrayIndex(prop)
-		) {
-			// Return raw value during mutating operations, create proxy only if modified
-			return value
-		}
 		// Check for existing draft in modified state.
 		// Assigned values are never drafted. This catches any drafts we created, too.
 		if (
-			value === peek(state.base_, prop) ||
+			value ===
+				(state.baseIsDraft_ ? peek(state.base_, prop) : state.base_[prop]) ||
 			isRelocatedBaseRef(state, prop, value)
 		) {
+			if (!isDraftable(value)) return value
+			// During mutating array operations, defer proxy creation for array elements
+			// This optimization avoids creating unnecessary proxies during sort/reverse
+			if (
+				state.type_ === ArchType.Array &&
+				(state as ProxyArrayState).operationMethod &&
+				typeof prop === "string" &&
+				isArrayIndex(prop)
+			) {
+				// Return raw value during mutating operations, create proxy only if modified
+				return value
+			}
 			// Ensure array keys are always numbers
 			const childKey = state.type_ === ArchType.Array ? +(prop as string) : prop
 			if (!state.copy_) {
