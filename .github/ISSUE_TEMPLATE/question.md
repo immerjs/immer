@@ -17,5 +17,3 @@ Please provide a [CodeSandbox demo](https://codesandbox.io/s/immer-sandbox-6wijw
 We only accept questions against the latest Immer version.
 
 - **Immer version:**
-- [ ] Occurs with `setUseProxies(true)`
-- [ ] Occurs with `setUseProxies(false)` (ES5 only)
