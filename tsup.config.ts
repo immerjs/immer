@@ -52,6 +52,18 @@ export default defineConfig(options => {
 			format: ["esm"],
 			outExtension: () => ({js: ".mjs"})
 		},
+		// ESM for the `development` condition. Keeps the error messages, but has no `process`
+		{
+			...commonOptions,
+			entry: {
+				"immer.development": "src/immer.ts"
+			},
+			define: {
+				"process.env.NODE_ENV": JSON.stringify("development")
+			},
+			format: ["esm"],
+			outExtension: () => ({js: ".mjs"})
+		},
 		// CJS development
 		{
 			...commonOptions,
