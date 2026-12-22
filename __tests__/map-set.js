@@ -269,6 +269,35 @@ function runBaseTest(name, autoFreeze, useListener) {
 			])
 		})
 
+		test("clearing a Set before iteration skips the discarded entries", () => {
+			const item = {id: 1}
+			const base = new Set([item])
+			const forEach = vi.spyOn(base, "forEach")
+			const next = produce(base, draft => {
+				draft.clear()
+				expect(forEach).not.toHaveBeenCalled()
+				expect(draft.has(item)).toBe(false)
+				draft.add(item)
+			})
+
+			expect([...next]).toEqual([item])
+			expect([...base]).toEqual([item])
+		})
+
+		test("a live Set iterator sees additions after clear", () => {
+			const base = new Set([1, 2])
+			const next = produce(base, draft => {
+				const iterator = draft.values()
+				expect(iterator.next().value).toBe(1)
+				draft.clear()
+				draft.add(3)
+				expect([...iterator]).toEqual([3])
+			})
+
+			expect([...next]).toEqual([3])
+			expect([...base]).toEqual([1, 2])
+		})
+
 		test("#680 - Clearing empty Set&Map should be noop", () => {
 			const map = new Map()
 			let result = produce(map, draft => {
