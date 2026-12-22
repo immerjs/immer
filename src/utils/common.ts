@@ -358,6 +358,11 @@ function freezeShallow(obj: any): boolean {
 			clear: dontMutateMethodOverride,
 			delete: dontMutateMethodOverride
 		})
+		if (isMap(obj))
+			O.defineProperties(obj, {
+				getOrInsert: dontMutateMethodOverride,
+				getOrInsertComputed: dontMutateMethodOverride
+			})
 	}
 	O.freeze(obj)
 	return true
