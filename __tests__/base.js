@@ -3343,6 +3343,35 @@ function runBaseTest(
 			}
 		})
 
+		it("finalizes all drafts when another draft is referenced repeatedly in a new object", () => {
+			const res1 = produce({a: {x: 1}, b: {y: 2}, out: null}, d => {
+				d.a.x = 2
+				d.b.y = 3
+				d.out = {r1: d.a, r2: d.a, r3: d.a, nested: {b: d.b}}
+			})
+			expect(isDraft(res1.out.nested.b)).toBe(false)
+			expect(res1.out.nested.b).toEqual({y: 3})
+
+			const res2 = produce({a: {x: 1}, b: {y: 2}}, d => ({
+				r1: d.a,
+				r2: d.a,
+				r3: d.a,
+				nested: {b: d.b}
+			}))
+			expect(isDraft(res2.nested.b)).toBe(false)
+			expect(res2.nested.b).toEqual({y: 2})
+
+			// The repeated references are in a different new object than b.
+			const res3 = produce({a: {x: 1}, b: {y: 2}}, d => {
+				d.a.x = 2
+				d.b.y = 3
+				d.nested = {b: d.b}
+				d.out = {r1: d.a, r2: d.a, r3: d.a}
+			})
+			expect(isDraft(res3.nested.b)).toBe(false)
+			expect(res3.nested.b).toEqual({y: 3})
+		})
+
 		it("same optimization doesn't cause draft from nested producers to be unfinished", () => {
 			const base = {
 				y: 1,

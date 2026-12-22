@@ -161,6 +161,16 @@ function markStateFinalized(state: ImmerState) {
 	state.scope_.unfinalizedDrafts_--
 }
 
+// Marks a draft that walkValue replaced inside new data as finalized.
+// While recording patches, a modified draft is left for finalizeDrafts, which
+// still has to emit its patches. A draft that is referenced more than once must
+// be counted once, or the walk of other new data is skipped too early.
+function markReplacedDraft(state: ImmerState, rootScope: ImmerScope) {
+	if (!state.finalized_ && !(state.modified_ && rootScope.patches_)) {
+		markStateFinalized(state)
+	}
+}
+
 let isSameScope = (state: ImmerState, rootScope: ImmerScope) =>
 	state.scope_ === rootScope
 
@@ -469,7 +479,7 @@ function walkValue(
 						if (isSameScope(state, rootScope)) {
 							const finalValue = getFinalValue(state)
 							target[i] = finalValue
-							markStateFinalized(state)
+							markReplacedDraft(state, rootScope)
 							// target is frozen below, so the final deep freeze will not reach an
 							// unmodified draft's base through it. Modified copies are frozen in
 							// freezeDraftCopies.
@@ -499,7 +509,7 @@ function walkValue(
 						if (isSameScope(state, rootScope)) {
 							const finalValue = getFinalValue(state)
 							target[key] = finalValue
-							markStateFinalized(state)
+							markReplacedDraft(state, rootScope)
 							if (doFreeze && !state.modified_) stack.push(finalValue)
 						}
 					} else {
@@ -536,7 +546,7 @@ function walkValue(
 						// Replace draft with finalized value
 						const updatedValue = getFinalValue(state)
 						set(target, key, updatedValue, targetType)
-						markStateFinalized(state)
+						markReplacedDraft(state, rootScope)
 						if (doFreeze && !state.modified_) stack.push(updatedValue)
 					} else if (targetType === ArchType.Set) {
 						target.add(value)
