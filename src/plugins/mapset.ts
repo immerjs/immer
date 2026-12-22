@@ -16,6 +16,8 @@ import {
 	ArchType,
 	each,
 	getValue,
+	getProxyDraft,
+	isSet,
 	PluginMapSet,
 	handleCrossReference
 } from "../internal"
@@ -322,6 +324,43 @@ export function enableMapSet() {
 			}
 		}
 	}
+
+	// The native composition methods can't see the values of a DraftSet. Run them on
+	// plain Sets of original objects, so that an object matches its own draft, and
+	// swap the drafts back in afterwards.
+	for (const name of [
+		"union",
+		"intersection",
+		"difference",
+		"symmetricDifference",
+		"isSubsetOf",
+		"isSupersetOf",
+		"isDisjointFrom"
+	]) {
+		const method = (Set.prototype as any)[name]
+		if (method)
+			(DraftSet.prototype as any)[name] = function (other: any) {
+				const values = new Map()
+				const toOriginals = (source: any) =>
+					new Set(
+						Array.from(source.keys(), value => {
+							let original: any = value
+							let state
+							// In a nested producer, the base of a draft can be a draft too
+							while ((state = getProxyDraft(original))) original = state.base_
+							values.set(original, value)
+							return original
+						})
+					)
+				// Leave invalid arguments to the native method, which throws
+				if (other.size >= 0) other = toOriginals(other)
+				const result = method.call(toOriginals(this), other)
+				return isSet(result)
+					? new Set(Array.from(result, value => values.get(value)))
+					: result
+			}
+	}
+
 	function proxySet_<T extends AnySet>(
 		target: T,
 		parent?: ImmerState
