@@ -57,4 +57,4 @@ test("Producers can update Maps", () => {
 
 Maps and Sets that are produced by Immer will be made artificially immutable. This means that they will throw an exception when trying mutative methods like `set`, `clear` etc. outside a producer.
 
-_Note: The **keys** of a map are never drafted! This is done to avoid confusing semantics and keep keys always referentially equal_
+_Note: The **keys** of a map are never drafted! This is done to avoid confusing semantics and keep keys always referentially equal. Use primitive keys, such as strings or numbers. Objects as keys are [not supported](/supported-behavior)._

@@ -20,11 +20,11 @@ Please search open issues and PRs too. Several edge cases already have one.
 
 ## The `can-merge-if-someone-actually-cares` label
 
-This label means the fix is probably correct, but we don't know of anyone who needs it. To move it forward, comment with the code from your app that hits the problem. A made-up example is not enough. We may close labeled items that nobody has picked up. They can be reopened.
+This label means the fix is probably correct, but we don't know of anyone who needs it. To move it forward, comment with the code from your app that hits the problem. A made-up example is not enough. We may close an item if nobody has shown a real use for it within 6 months of getting the label. It can be reopened if someone does later.
 
-## AI-assisted contributions
+## Problems found by AI tools
 
-You may use AI tools. Tell us if one found the problem or wrote the change, check the result yourself, and answer review questions in your own words. "A tool found this" is useful to know, but it does not show that anyone is affected.
+You may use AI tools to write code, and you don't need to tell us. But if you asked a tool to look for bugs in Immer and it found this one, please say so. That tells us the report did not start with an affected app.
 
 ## Security
 

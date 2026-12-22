@@ -30,8 +30,8 @@ If one of these fails, that is a bug. Please report it.
 | Own getters on an object | Best effort | Read once and copied as a plain value. They should not have side effects |
 | Non-enumerable properties | Best effort | Dropped from plain objects unless you use `setUseStrictShallowCopy(true)` |
 | The same object in several places | Best effort | Once edited, each place can become a separate object |
-| Objects as `Map` keys | Best effort | Patches for changes inside those entries may not replay |
 | Circular references | Not supported | Store an id instead of a reference |
+| Objects as `Map` keys | Not supported | Use primitive keys, such as an id. Patches for changes inside these entries may not replay |
 | Arrays with holes | Not supported | Holes may become `undefined`. Use a `Map`, or store `undefined` or `null` |
 | Extra properties on arrays | Not supported | They are dropped |
 | Subclasses of `Array`, `Map` or `Set` | Not supported |  |

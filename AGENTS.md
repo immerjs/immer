@@ -8,6 +8,6 @@ Read `CONTRIBUTING.md` and `website/docs/supported-behavior.md` before you propo
 - Search open and closed issues and PRs for the same behavior first.
 - Do not add tests that pin unsupported behavior.
 - Every byte in `src/core` and `src/utils` ships to all users. Report the size change from `yarn test:size`.
-- Say in the description that an agent was used.
+- If you found the problem because you were asked to look for bugs in Immer, say so in the issue or PR.
 
 Commands: `yarn test:src` runs the source tests. `yarn test` also builds, tests the build and runs Flow.

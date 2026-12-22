@@ -3,7 +3,7 @@ description: Something breaks with supported data
 body:
   - type: markdown
     attributes:
-      value: >
+      value: |
         Please check [What Immer supports](https://immerjs.github.io/immer/supported-behavior) first. Patches that are correct but not minimal are not bugs.
 
   - type: dropdown
@@ -13,7 +13,7 @@ body:
       options:
         - It happened in an app or library I work on
         - I noticed it while reading or testing Immer
-        - An AI tool, fuzzer or scanner reported it
+        - I asked an AI tool, fuzzer or scanner to look for bugs
     validations:
       required: true
   - type: textarea
