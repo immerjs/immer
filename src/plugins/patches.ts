@@ -451,9 +451,9 @@ export function enablePatches() {
 				Array.from(obj).map(value => deepClonePatchValue(value, strict))
 			)
 		const cloned = shallowCopy(obj, strict)
-		for (const key of Reflect.ownKeys(cloned)) {
-			cloned[key] = deepClonePatchValue(cloned[key], strict)
-		}
+		each(cloned, (key, value) => {
+			if (isObjectish(value)) cloned[key] = deepClonePatchValue(value, strict)
+		})
 		if (has(obj, immerable)) cloned[immerable] = obj[immerable]
 		return cloned
 	}
