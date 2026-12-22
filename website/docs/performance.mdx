@@ -99,7 +99,7 @@ When adding a large data set to the state tree in an Immer producer (for example
 
 ### You can always opt-out
 
-Realize that immer is opt-in everywhere, so it is perfectly fine to manually write super performance critical reducers, and use immer for all the normal ones. Even from within a producer you opt-out from Immer for certain parts of your logic by using utilies `original` or `current` and perform some of your operations on plain JavaScript objects.
+Realize that immer is opt-in everywhere, so it is perfectly fine to manually write super performance critical reducers, and use immer for all the normal ones. Even from within a producer you opt-out from Immer for certain parts of your logic by using utilities `original` or `current` and perform some of your operations on plain JavaScript objects.
 
 ### For expensive search operations, read from the original state, not the draft
 
