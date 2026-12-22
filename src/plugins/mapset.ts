@@ -18,6 +18,7 @@ import {
 	getValue,
 	getProxyDraft,
 	isSet,
+	is,
 	PluginMapSet,
 	handleCrossReference
 } from "../internal"
@@ -70,7 +71,7 @@ export function enableMapSet() {
 		set(key: any, value: any) {
 			const state: MapState = this[DRAFT_STATE]
 			assertUnrevoked(state)
-			if (!latest(state).has(key) || latest(state).get(key) !== value) {
+			if (!latest(state).has(key) || !is(latest(state).get(key), value)) {
 				prepareMapCopy(state)
 				markChanged(state)
 				state.assigned_!.set(key, true)

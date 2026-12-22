@@ -481,6 +481,20 @@ function runBaseTest(name, autoFreeze, useListener) {
 				global.USES_BUILD ? "minified error nr: 3" : "revoked"
 			)
 		})
+
+		it("keeps the same Map when NaN is replaced by NaN", () => {
+			const base = {map: new Map([["a", NaN]])}
+			expect(
+				produce(base, draft => {
+					draft.map.set("a", NaN)
+				})
+			).toBe(base)
+
+			const next = produce(base, draft => {
+				draft.map.set("a", 1)
+			})
+			expect(next.map.get("a")).toBe(1)
+		})
 	})
 
 	describe("set issues " + name, () => {
