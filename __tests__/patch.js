@@ -364,6 +364,28 @@ describe("simple assignment - 7", () => {
 	)
 })
 
+describe("array used as a Map key", () => {
+	const key = ["a", "b"]
+
+	runPatchTests(
+		"",
+		{x: new Map([[key, 1]])},
+		d => {
+			d.x.set(key, 2)
+		},
+		[{op: "replace", path: ["x", key], value: 2}],
+		[{op: "replace", path: ["x", key], value: 1}]
+	)
+
+	test("applies patches with an array key", () => {
+		const [next, patches] = produceWithPatches({x: new Map([[key, 1]])}, d => {
+			d.x.set(key, 3)
+		})
+		expect(patches[0].path).toHaveLength(2)
+		expect(applyPatches({x: new Map([[key, 1]])}, patches)).toEqual(next)
+	})
+})
+
 runPatchTests(
 	"simple assignment - 8",
 	new Map([[0, new Map([[1, 4]])]]),

@@ -13,7 +13,8 @@ export default defineConfig(options => {
 	const productionOptions = {
 		minify: true,
 		esbuildOptions(options, _context) {
-			options.mangleProps = /_$/
+			options.mangleProps =
+				/_$|^(operationMethod|createMethodInterceptor|isArrayOperationMethod|isMutatingArrayMethod|fixSetContents|getPath)$/
 		},
 		define: {
 			"process.env.NODE_ENV": JSON.stringify("production")
