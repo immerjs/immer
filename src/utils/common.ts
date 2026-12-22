@@ -47,8 +47,8 @@ export function isDraftable(value: any): boolean {
 	if (!value || (typeof value !== "object" && typeof value !== "function"))
 		return false
 	return (
-		isPlainObject(value) ||
 		isArray(value) ||
+		isPlainObject(value) ||
 		!!value[DRAFTABLE] ||
 		!!value[CONSTRUCTOR]?.[DRAFTABLE] ||
 		isMap(value) ||
@@ -191,7 +191,7 @@ export let isBoolean = (target: any): target is boolean =>
 
 export function isArrayIndex(value: string | number): value is number | string {
 	const n = +value
-	return Number.isInteger(n) && String(n) === value
+	return n >>> 0 === n && "" + n === "" + value
 }
 
 export let getProxyDraft = <T extends any>(value: T): ImmerState | null => {
@@ -216,8 +216,15 @@ export let getFinalValue = (state: ImmerState): any =>
 
 const arrayValues = Array[PROTOTYPE][Symbol.iterator]
 
+export const isIndexKey = (key: unknown): boolean =>
+	typeof key === "string" && key.charCodeAt(0) - 48 < 10 && isArrayIndex(key)
+
 /*#__PURE__*/
-export function shallowCopy(base: any, strict: StrictMode) {
+export function shallowCopy(
+	base: any,
+	strict: StrictMode,
+	indexKeys?: boolean
+) {
 	if (isMap(base)) {
 		return new Map(base)
 	}
@@ -243,34 +250,66 @@ export function shallowCopy(base: any, strict: StrictMode) {
 	const isPlain = isPlainObject(base)
 
 	if (strict === true || (strict === "class_only" && !isPlain)) {
-		// Perform a strict copy
-		const descriptors = O.getOwnPropertyDescriptors(base)
-		delete descriptors[DRAFT_STATE as any]
-		let keys = Reflect.ownKeys(descriptors)
+		// Perform a strict copy. Plain data properties are assigned directly,
+		// which is much faster than building and applying a descriptor map.
+		const proto = getPrototypeOf(base)
+		const isSafeProto = proto === O[PROTOTYPE] || proto === null
+		const keys = Reflect.ownKeys(base)
+		const copy: any = proto === O[PROTOTYPE] ? {} : O.create(proto)
 		for (let i = 0; i < keys.length; i++) {
 			const key: any = keys[i]
-			const desc = descriptors[key]
-			if (desc[WRITABLE] === false) {
-				desc[WRITABLE] = true
-				desc[CONFIGURABLE] = true
-			}
+			if (key === DRAFT_STATE) continue
+			const desc = O.getOwnPropertyDescriptor(base, key)!
 			// like object.assign, we will read any _own_, get/set accessors. This helps in dealing
 			// with libraries that trap values, like mobx or vue
 			// unlike object.assign, non-enumerables will be copied as well
-			if (desc.get || desc.set)
-				descriptors[key] = {
+			if (desc.get || desc.set) {
+				O.defineProperty(copy, key, {
 					[CONFIGURABLE]: true,
 					[WRITABLE]: true, // could live with !!desc.set as well here...
 					[ENUMERABLE]: desc[ENUMERABLE],
 					[VALUE]: base[key]
+				})
+			} else if (
+				isSafeProto &&
+				desc[ENUMERABLE] &&
+				(desc[CONFIGURABLE] || desc[WRITABLE] === false) &&
+				key !== "__proto__"
+			) {
+				copy[key] = desc[VALUE]
+			} else {
+				if (desc[WRITABLE] === false) {
+					desc[WRITABLE] = true
+					desc[CONFIGURABLE] = true
 				}
+				O.defineProperty(copy, key, desc)
+			}
 		}
-		return O.create(getPrototypeOf(base), descriptors)
+		return copy
 	} else {
 		// perform a sloppy copy
 		const proto = getPrototypeOf(base)
 		if (proto !== null && isPlain) {
-			return {...base} // assumption: better inner class optimization than the assign below
+			// Spread and `Object.assign` copy the same own enumerable properties,
+			// but engines optimize them differently, so which one is faster
+			// depends on the keys:
+			// - When the written key is an integer key, assign is consistently
+			//   faster than spread, by a wide margin in V8 and by several times in
+			//   JavaScriptCore. That holds for new, frozen and repeatedly copied
+			//   frozen objects, at every size, including objects that mix named
+			//   and integer keys.
+			// - For named keys, including string ids and GUIDs, neither wins
+			//   across engines. V8 tends to favor assign for small objects and
+			//   JavaScriptCore favors spread, and both cost about the same on
+			//   large tables. Whether the source is frozen doesn't change this.
+			// So we use assign only when the key being written is an index key,
+			// the one cheap signal that wins on every engine we measured. Checking
+			// every key would add a full key scan to each copy.
+			// `__proto__` must be defined, not assigned, so it always uses spread.
+			// `perf-testing/copy-benchmarks.mjs` measures these cases.
+			return indexKeys && !O[PROTOTYPE].hasOwnProperty.call(base, "__proto__")
+				? O.assign({}, base)
+				: {...base}
 		}
 		const obj = O.create(proto)
 		return O.assign(obj, base)
@@ -286,7 +325,32 @@ export function shallowCopy(base: any, strict: StrictMode) {
  */
 export function freeze<T>(obj: T, deep?: boolean): T
 export function freeze<T>(obj: any, deep: boolean = false): T {
-	if (isFrozen(obj) || isDraft(obj) || !isDraftable(obj)) return obj
+	if (!freezeShallow(obj) || !deep) return obj
+	// Iterative so deeply nested data cannot overflow the call stack.
+	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
+	const stack: any[] = [obj]
+	function freezeChild(value: unknown) {
+		if (freezeShallow(value)) stack.push(value)
+	}
+	while (stack.length) {
+		const cur = stack.pop()
+		const type = getArchtype(cur)
+		if (type < ArchType.Map) {
+			const keys = type === ArchType.Object ? O.keys(cur) : undefined
+			const length = keys ? keys.length : cur.length
+			for (let i = 0; i < length; i++) {
+				freezeChild(cur[keys ? keys[i] : i])
+			}
+		} else {
+			cur.forEach(freezeChild)
+		}
+	}
+	return obj
+}
+
+// Freezes one object; returns false if it was skipped.
+function freezeShallow(obj: any): boolean {
+	if (isFrozen(obj) || isDraft(obj) || !isDraftable(obj)) return false
 	if (getArchtype(obj) > 1 /* Map or Set */) {
 		O.defineProperties(obj, {
 			set: dontMutateMethodOverride,
@@ -296,17 +360,7 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 		})
 	}
 	O.freeze(obj)
-	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
-	if (deep) each(obj, freezeChild, false)
-	return obj
-}
-
-function freezeChild(_key: unknown, value: unknown) {
-	if (
-		value !== null &&
-		(typeof value === "object" || typeof value === "function")
-	)
-		freeze(value, true)
+	return true
 }
 
 function dontMutateFrozenCollections() {
