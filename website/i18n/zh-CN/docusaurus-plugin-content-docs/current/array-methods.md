@@ -111,16 +111,16 @@ console.log(result.items[2].value) // 888
 const base = {items: [{id: 1, value: 10}]}
 
 const result = produce(base, draft => {
-	// concat 返回基础值，修改不会被追踪
+	// concat 返回基础值，而不是 draft
 	const concatenated = draft.items.concat([{id: 2, value: 20}])
-	concatenated[0].value = 999 // 这不会影响 draft.items[0]
+	console.log(isDraft(concatenated[0])) // false
 
 	// 如需真正使用 concat 的结果，请将其赋值：
-	draft.items = draft.items.concat([{id: 2, value: 20}])
+	draft.items = concatenated
 })
 
-// 原值未改变，因为 concat 的结果没有被赋值给它
-console.log(result.items[0].value) // 10（未改变）
+console.log(result.items.length) // 2
+console.log(result.items[0] === base.items[0]) // true
 ```
 
 **为什么要这样区分？**
