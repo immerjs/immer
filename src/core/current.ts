@@ -34,8 +34,6 @@ function currentImpl(value: any): any {
 	if (state) {
 		if (!state.modified_)
 			return baseIsDraft ? currentImpl(state.base_) : state.base_
-		// Optimization: avoid generating new drafts during copying
-		state.finalized_ = true
 		strict = state.scope_.immer_.shouldUseStrictIteration()
 		// Copy the draft's own copy rather than the proxy, so no traps run per key
 		const {copy_} = state
@@ -70,9 +68,6 @@ function currentImpl(value: any): any {
 		for (let i = 0; i < keys.length; i++) visit(keys[i], source[keys[i]])
 	} else {
 		each(source, visit, strict)
-	}
-	if (state) {
-		state.finalized_ = false
 	}
 	return copy
 }
