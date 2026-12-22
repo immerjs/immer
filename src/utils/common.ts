@@ -191,7 +191,7 @@ export let isBoolean = (target: any): target is boolean =>
 
 export function isArrayIndex(value: string | number): value is number | string {
 	const n = +value
-	return Number.isInteger(n) && String(n) === value
+	return n >>> 0 === n && "" + n === "" + value
 }
 
 export let getProxyDraft = <T extends any>(value: T): ImmerState | null => {
@@ -216,8 +216,15 @@ export let getFinalValue = (state: ImmerState): any =>
 
 const arrayValues = Array[PROTOTYPE][Symbol.iterator]
 
+export const isIndexKey = (key: unknown): boolean =>
+	typeof key === "string" && key.charCodeAt(0) - 48 < 10 && isArrayIndex(key)
+
 /*#__PURE__*/
-export function shallowCopy(base: any, strict: StrictMode) {
+export function shallowCopy(
+	base: any,
+	strict: StrictMode,
+	indexKeys?: boolean
+) {
 	if (isMap(base)) {
 		return new Map(base)
 	}
@@ -283,7 +290,26 @@ export function shallowCopy(base: any, strict: StrictMode) {
 		// perform a sloppy copy
 		const proto = getPrototypeOf(base)
 		if (proto !== null && isPlain) {
-			return {...base} // assumption: better inner class optimization than the assign below
+			// Spread and `Object.assign` copy the same own enumerable properties,
+			// but engines optimize them differently, so which one is faster
+			// depends on the keys:
+			// - When the written key is an integer key, assign is consistently
+			//   faster than spread, by a wide margin in V8 and by several times in
+			//   JavaScriptCore. That holds for new, frozen and repeatedly copied
+			//   frozen objects, at every size, including objects that mix named
+			//   and integer keys.
+			// - For named keys, including string ids and GUIDs, neither wins
+			//   across engines. V8 tends to favor assign for small objects and
+			//   JavaScriptCore favors spread, and both cost about the same on
+			//   large tables. Whether the source is frozen doesn't change this.
+			// So we use assign only when the key being written is an index key,
+			// the one cheap signal that wins on every engine we measured. Checking
+			// every key would add a full key scan to each copy.
+			// `__proto__` must be defined, not assigned, so it always uses spread.
+			// `perf-testing/copy-benchmarks.mjs` measures these cases.
+			return indexKeys && !O[PROTOTYPE].hasOwnProperty.call(base, "__proto__")
+				? O.assign({}, base)
+				: {...base}
 		}
 		const obj = O.create(proto)
 		return O.assign(obj, base)
@@ -303,6 +329,9 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 	// Iterative so deeply nested data cannot overflow the call stack.
 	// See #590, don't recurse into non-enumerable / Symbol properties when freezing
 	const stack: any[] = [obj]
+	function freezeChild(value: unknown) {
+		if (freezeShallow(value)) stack.push(value)
+	}
 	while (stack.length) {
 		const cur = stack.pop()
 		const type = getArchtype(cur)
@@ -310,23 +339,10 @@ export function freeze<T>(obj: any, deep: boolean = false): T {
 			const keys = type === ArchType.Object ? O.keys(cur) : undefined
 			const length = keys ? keys.length : cur.length
 			for (let i = 0; i < length; i++) {
-				const value = cur[keys ? keys[i] : i]
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					freezeShallow(value)
-				)
-					stack.push(value)
+				freezeChild(cur[keys ? keys[i] : i])
 			}
 		} else {
-			cur.forEach((value: unknown) => {
-				if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					freezeShallow(value)
-				)
-					stack.push(value)
-			})
+			cur.forEach(freezeChild)
 		}
 	}
 	return obj

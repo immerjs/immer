@@ -268,7 +268,7 @@ export function enablePatches() {
 			const value = get(copy_!, key, type_)
 			const op = !assignedValue ? REMOVE : has(base_, key) ? REPLACE : ADD
 			if (op === REPLACE && sameValueZero(origValue, value)) return
-			const path = basePath.concat(key as any)
+			const path = basePath.concat([key])
 			patches.push(
 				op === REMOVE
 					? {op, path}
