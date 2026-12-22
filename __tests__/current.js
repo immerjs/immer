@@ -57,6 +57,25 @@ function runTests(name) {
 			})
 		})
 
+		it("keeps drafting after a snapshot throws", () => {
+			const base = {nested: {count: 0}}
+			const error = new Error("Cannot read the snapshot")
+			const next = produce(base, draft => {
+				draft.temporary = {
+					get value() {
+						throw error
+					}
+				}
+				expect(() => current(draft)).toThrow(error)
+
+				delete draft.temporary
+				draft.nested.count++
+			})
+
+			expect(base.nested.count).toBe(0)
+			expect(next.nested.count).toBe(1)
+		})
+
 		it("returns original without changes", () => {
 			const base = {}
 			produce(base, draft => {
