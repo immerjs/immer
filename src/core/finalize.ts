@@ -383,22 +383,23 @@ export function handleCrossReference(
 					handleValue(value, scope_)
 				}
 			} else {
-				// Maps/objects
-				if (get(targetCopy, key, target.type_) === value) {
-					if (
-						scope_.drafts_.length > 1 &&
-						((target as Exclude<ImmerState, SetState>).assigned_!.get(key) ??
-							false) === true &&
-						target.copy_
-					) {
-						// This might be a non-draft value that has drafts
-						// inside. We do need to recurse here to handle those.
-						handleValue(
-							get(target.copy_, key, target.type_),
-							scope_,
-							isWalkedByFreeze(target, target.copy_, key)
-						)
-					}
+				// Maps/objects/arrays
+				if (scope_.drafts_.length < 2 || !target.copy_) return
+				const {assigned_, allIndicesReassigned_} = target as ProxyArrayState
+				if (
+					get(targetCopy, key, target.type_) === value
+						? assigned_!.get(key) === true
+						: // The array methods plugin moves elements on the copy directly,
+							// so the value may no longer be at the index it was inserted at.
+							allIndicesReassigned_ && targetCopy.includes(value)
+				) {
+					// This might be a non-draft value that has drafts
+					// inside. We do need to recurse here to handle those.
+					handleValue(
+						value,
+						scope_,
+						isWalkedByFreeze(target, target.copy_, key)
+					)
 				}
 			}
 		})
