@@ -1,6 +1,7 @@
 "use strict"
 import {vi} from "vitest"
 import {
+	Immer,
 	produce,
 	applyPatches,
 	produceWithPatches,
@@ -27,10 +28,11 @@ function createPatchTestData(
 	producer,
 	expectedPatches,
 	expectedInversePatches,
-	expectedResult
+	expectedResult,
+	produceRecipe = produce
 ) {
 	let recordedPatches, recordedInversePatches
-	const res = produce(base, producer, (p, i) => {
+	const res = produceRecipe(base, producer, (p, i) => {
 		recordedPatches = p
 		recordedInversePatches = i
 	})
@@ -55,7 +57,8 @@ function runPatchTests(
 	expectedResult,
 	options = {}
 ) {
-	const {only = false, skip = false} = options
+	const {only = false, skip = false, immer} = options
+	const replay = immer ? immer.applyPatches.bind(immer) : applyPatches
 
 	// Choose the appropriate describe function
 	let describeFn = describe
@@ -68,7 +71,8 @@ function runPatchTests(
 		producer,
 		expectedPatches,
 		expectedInversePatches,
-		expectedResult
+		expectedResult,
+		immer ? immer.produce : produce
 	)
 
 	describeFn(testName, () => {
@@ -86,14 +90,12 @@ function runPatchTests(
 		})
 
 		test("patches are replayable", () => {
-			expect(applyPatches(base, testData.patches)).toEqual(testData.result)
+			expect(replay(base, testData.patches)).toEqual(testData.result)
 		})
 
 		test("patches can be reversed", () => {
 			if (expectedInversePatches) {
-				expect(applyPatches(testData.result, testData.inversePatches)).toEqual(
-					base
-				)
+				expect(replay(testData.result, testData.inversePatches)).toEqual(base)
 			}
 		})
 	})
@@ -1801,6 +1803,105 @@ describe("assigning a base value back over a modified draft", () => {
 		{map: new Map([["child", {id: 1}]])}
 	)
 })
+
+describe.each([false, true, "class_only"])(
+	"patch value shallow copy: %s",
+	strict => {
+		const immer = new Immer({autoFreeze: false})
+		immer.setUseStrictShallowCopy(strict)
+		const key = Symbol("key")
+		const nestedKey = Symbol("nested")
+		for (const op of ["add", "replace"]) {
+			const value = {[key]: {[nestedKey]: {value: 1}}}
+			const base = op === "add" ? {} : {item: null}
+			const data = runPatchTests(
+				`preserves symbols in ${op} values`,
+				base,
+				draft => {
+					draft.item = value
+				},
+				[{op, path: ["item"], value}],
+				op === "add"
+					? [{op: "remove", path: ["item"]}]
+					: [{op: "replace", path: ["item"], value: null}],
+				{item: value},
+				{immer}
+			)
+			it(`deep clones ${op} values`, () => {
+				const result = immer.applyPatches(base, data.patches)
+				expect(result.item[key]).not.toBe(value[key])
+				expect(result.item[key][nestedKey]).not.toBe(value[key][nestedKey])
+			})
+		}
+		runPatchTests(
+			"restores symbols in inverse values",
+			{item: {[key]: {value: 1}}},
+			draft => {
+				draft.item = null
+			},
+			[{op: "replace", path: ["item"], value: null}],
+			[{op: "replace", path: ["item"], value: {[key]: {value: 1}}}],
+			{item: null},
+			{immer}
+		)
+		for (const isClass of [false, true]) {
+			class Value {
+				[immerable] = true
+				changed = false
+			}
+			const value = isClass ? new Value() : {changed: false}
+			const hidden = Symbol("hidden")
+			Object.defineProperty(value, "hidden", {
+				value: {nested: 1},
+				enumerable: false
+			})
+			Object.defineProperty(value, hidden, {
+				value: {nested: 2},
+				enumerable: false
+			})
+			// Copy through a recipe so patch generation and replay must agree on the flag.
+			const expected = immer.produce(value, draft => {
+				draft.changed = true
+			})
+			const data = runPatchTests(
+				`copies ${isClass ? "class" : "plain"} draft values`,
+				{source: value},
+				draft => {
+					draft.source.changed = true
+					draft.item = draft.source
+					delete draft.source
+				},
+				[
+					{op: "add", path: ["item"], value: expected},
+					{op: "remove", path: ["source"]}
+				],
+				undefined,
+				{item: expected},
+				{immer}
+			)
+			it(`respects non-enumerables for ${isClass ? "classes" : "plain objects"}`, () => {
+				const result = immer.applyPatches({}, [
+					{op: "add", path: ["item"], value}
+				]).item
+				const keepsHidden =
+					strict === true || (strict === "class_only" && isClass)
+				for (const property of ["hidden", hidden]) {
+					expect(Object.hasOwn(result, property)).toBe(keepsHidden)
+					expect(Object.hasOwn(data.patches[0].value, property)).toBe(
+						keepsHidden
+					)
+					if (keepsHidden) {
+						expect(result[property]).toEqual(value[property])
+						expect(result[property]).not.toBe(value[property])
+						expect(
+							Object.getOwnPropertyDescriptor(result, property).enumerable
+						).toBe(false)
+					}
+				}
+			})
+		}
+	}
+)
 
 describe("modifying a draft that is also referenced from a new object", () => {
 	// The draft is finalized while visiting the new object, but its own
