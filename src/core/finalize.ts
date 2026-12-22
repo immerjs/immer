@@ -21,12 +21,16 @@ import {
 	prepareCopy,
 	getFinalValue,
 	getValue,
-	ProxyArrayState
+	ProxyArrayState,
+	getArchtype,
+	isArray,
+	isArrayIndex,
+	getPrototypeOf
 } from "../internal"
 
 export function processResult(result: any, scope: ImmerScope) {
 	scope.unfinalizedDrafts_ = scope.drafts_.length
-	const baseDraft = scope.drafts_![0]
+	const baseDraft = scope.drafts_![0].draft_
 	const isReplaced = result !== undefined && result !== baseDraft
 
 	if (isReplaced) {
@@ -51,7 +55,10 @@ export function processResult(result: any, scope: ImmerScope) {
 		result = finalize(scope, baseDraft)
 	}
 
-	maybeFreeze(scope, result, true)
+	if (shouldAutoFreeze(scope)) {
+		freezeDraftCopies(scope)
+		freeze(result, true)
+	}
 
 	revokeScope(scope)
 	if (scope.patches_) {
@@ -66,8 +73,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 
 	const state: ImmerState = value[DRAFT_STATE]
 	if (!state) {
-		const finalValue = handleValue(value, rootScope.handledSet_, rootScope)
-		return finalValue
+		return handleValue(value, rootScope)
 	}
 
 	// Never finalize drafts owned by another scope
@@ -81,14 +87,7 @@ function finalize(rootScope: ImmerScope, value: any) {
 	}
 
 	if (!state.finalized_) {
-		// Execute all registered draft finalization callbacks
-		const {callbacks_} = state
-		if (callbacks_) {
-			while (callbacks_.length > 0) {
-				const callback = callbacks_.pop()!
-				callback(rootScope)
-			}
-		}
+		finalizeDrafts(rootScope, state.callbacks_)
 
 		generatePatchesAndFinalize(state, rootScope)
 	}
@@ -97,10 +96,63 @@ function finalize(rootScope: ImmerScope, value: any) {
 	return state.copy_
 }
 
-function maybeFreeze(scope: ImmerScope, value: any, deep = false) {
-	// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
-	if (!scope.parent_ && scope.immer_.autoFreeze_ && scope.canAutoFreeze_) {
-		freeze(value, deep)
+// we never freeze for a non-root scope; as it would prevent pruning for drafts inside wrapping objects
+let shouldAutoFreeze = (scope: ImmerScope) =>
+	!scope.parent_ && scope.immer_.autoFreeze_
+
+// Freezes the copy of every modified draft once all finalization callbacks have run.
+// Drafts are visited children first, so a copy is shallow-frozen and only the
+// values written into it are deep-frozen. Values that came from a frozen base are
+// already frozen, so the walk never descends into unchanged subtrees.
+function freezeDraftCopies(scope: ImmerScope) {
+	const drafts = scope.drafts_
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		const {copy_} = state
+		if (!state.modified_ || !copy_ || isFrozen(copy_)) continue
+		if (!isFrozen(state.base_) || state.type_ === ArchType.Set) {
+			freeze(copy_, true)
+			continue
+		}
+		const {assigned_} = state
+		if (
+			state.type_ === ArchType.Array &&
+			(state as ProxyArrayState).allIndicesReassigned_
+		) {
+			// After a reordering array method, the assigned keys no longer match the values
+			if (hasAssignedIndex(assigned_!)) {
+				freeze(copy_, true)
+				continue
+			}
+		} else if (assigned_) {
+			assigned_.forEach((isAssigned, key) => {
+				if (isAssigned && isWalkedByFreeze(state, copy_, key))
+					freeze(get(copy_, key, state.type_), true)
+			})
+		}
+		freeze(copy_)
+	}
+}
+
+function hasAssignedIndex(assigned: Map<unknown, boolean>) {
+	for (const [key, isAssigned] of assigned) {
+		if (isAssigned && key !== "length") return true
+	}
+	return false
+}
+
+// Matches the keys that a deep `freeze` visits
+function isWalkedByFreeze(state: ImmerState, copy: object, key: unknown) {
+	switch (state.type_) {
+		case ArchType.Map:
+			return true
+		case ArchType.Array:
+			return isArrayIndex(key as string | number)
+		default:
+			return (
+				typeof key === "string" &&
+				Object.prototype.propertyIsEnumerable.call(copy, key)
+			)
 	}
 }
 
@@ -109,14 +161,40 @@ function markStateFinalized(state: ImmerState) {
 	state.scope_.unfinalizedDrafts_--
 }
 
+// Marks a draft that walkValue replaced inside new data as finalized.
+// While recording patches, a modified draft is left for finalizeDrafts, which
+// still has to emit its patches. A draft that is referenced more than once must
+// be counted once, or the walk of other new data is skipped too early.
+function markReplacedDraft(state: ImmerState, rootScope: ImmerScope) {
+	if (!state.finalized_ && !(state.modified_ && rootScope.patches_)) {
+		markStateFinalized(state)
+	}
+}
+
 let isSameScope = (state: ImmerState, rootScope: ImmerScope) =>
 	state.scope_ === rootScope
 
 // A reusable empty array to avoid allocations
 const EMPTY_LOCATIONS_RESULT: (string | symbol | number)[] = []
 
-// Updates all references to a draft in its parent to the finalized value.
-// This handles cases where the same draft appears multiple times in the parent, or has been moved around.
+// When a child draft is finalized, its parent's copy may still hold the draft
+// proxy. This swaps it for the child's final value. The child knows the key it
+// was created under, but the recipe may have moved it, stored it under several
+// keys, or replaced it, so a miss at that key means searching the parent.
+// A full search reads every key of the parent, which dominates the cost of a
+// small update to a large object or array, so cheaper checks run first:
+// - Still at the original key: set it there and stop.
+// - Array parent, 16 or fewer drafts in the scope: replace every occurrence
+//   with a native indexOf loop. After 4 searches, use the key map below.
+// - Plain object parent (loose iteration, no symbol keys): check a snapshot of
+//   Object.values() taken on the first miss.
+//   - Not in it: the draft was replaced, so stop. The last miss is cached,
+//     because repeated assignments can report the same draft more than once.
+//   - In it: the draft was moved, so use the key map below.
+//   - After 16 searches: stop for good if the snapshot holds no drafts,
+//     otherwise use the key map below.
+// - Otherwise: build a map from each draft to its keys, once per parent, and
+//   set every key the draft is under.
 export function updateDraftInParent(
 	parent: ImmerState,
 	draftValue: any,
@@ -136,10 +214,57 @@ export function updateDraftInParent(
 		}
 	}
 
-	// Slow path: Build reverse mapping of all children
-	// to their indices in the parent, so that we can
-	// replace all locations where this draft appears.
-	// We only have to build this once per parent.
+	// With many drafts, one key map is cheaper than many indexOf scans.
+	if (
+		parentType === ArchType.Array &&
+		!parent.draftLocations_ &&
+		parent.scope_.drafts_.length <= 16
+	) {
+		parent.draftLocations_ = {values_: parentCopy, remaining_: 4}
+	}
+
+	if (
+		!parent.draftLocations_ &&
+		parentType === ArchType.Object &&
+		!parent.scope_.immer_.useStrictShallowCopy_ &&
+		!Object.getOwnPropertySymbols(parentCopy).length
+	) {
+		parent.draftLocations_ = {
+			values_: Object.values(parentCopy),
+			remaining_: 16
+		}
+	}
+
+	if (parent.draftLocations_ && !(parent.draftLocations_ instanceof Map)) {
+		const cache = parent.draftLocations_
+		if (cache.absent_ === draftValue) return
+		if (cache.remaining_ > 0) {
+			cache.remaining_--
+			if (parentType === ArchType.Array) {
+				let from = 0
+				while (
+					(from = Array.prototype.indexOf.call(
+						parentCopy,
+						draftValue,
+						from
+					)) !== -1
+				) {
+					parentCopy[from++] = finalizedValue
+				}
+				return
+			}
+			if (!cache.values_.includes(draftValue)) {
+				cache.absent_ = draftValue
+				return
+			}
+		} else if (parentType === ArchType.Object && !cache.values_.some(isDraft)) {
+			parent.draftLocations_ = new Map()
+			return
+		}
+		parent.draftLocations_ = undefined
+	}
+
+	// Slow path: map every draft in the parent to the keys it is under.
 	if (!parent.draftLocations_) {
 		const draftLocations = (parent.draftLocations_ = new Map())
 
@@ -163,32 +288,43 @@ export function updateDraftInParent(
 	}
 }
 
-// Register a callback to finalize a child draft when the parent draft is finalized.
-// This assumes there is a parent -> child relationship between the two drafts,
-// and we have a key to locate the child in the parent.
-export function registerChildFinalizationCallback(
-	parent: ImmerState,
-	child: ImmerState,
-	key: string | number | symbol
+// Replaces every draft in the scope with its final value, then generates patches.
+// Drafts are visited newest first, so children are replaced before their parents.
+// Patches are generated after all replacements, so no copy still holds a draft.
+function finalizeDrafts(
+	rootScope: ImmerScope,
+	callbacks: ((scope: ImmerScope) => void)[]
 ) {
-	parent.callbacks_.push(function childCleanup(rootScope) {
-		const state: ImmerState = child
-
-		// Can only continue if this is a draft owned by this scope
-		if (!state || !isSameScope(state, rootScope)) {
-			return
+	const drafts = rootScope.drafts_
+	const mapSetPlugin = rootScope.mapSetPlugin_
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		mapSetPlugin?.fixSetContents(state)
+		const parent = state.parent_
+		// A parent without a copy is unmodified and keeps its base value
+		if (parent?.copy_ && state.key_ !== undefined) {
+			updateDraftInParent(
+				parent,
+				state.draft_,
+				getFinalValue(state),
+				state.key_
+			)
 		}
+	}
 
-		// Handle potential set value finalization first
-		rootScope.mapSetPlugin_?.fixSetContents(state)
+	while (callbacks.length > 0) {
+		callbacks.pop()!(rootScope)
+	}
 
-		const finalizedValue = getFinalValue(state)
-
-		// Update all locations in the parent that referenced this draft
-		updateDraftInParent(parent, state.draft_ ?? state, finalizedValue, key)
-
-		generatePatchesAndFinalize(state, rootScope)
-	})
+	const {patchPlugin_} = rootScope
+	for (let i = drafts.length - 1; i >= 0; i--) {
+		const state = drafts[i]
+		if (state.parent_ && state.key_ !== undefined) {
+			generatePatchesAndFinalize(state, rootScope)
+		} else if (state.modified_ && patchPlugin_) {
+			patchPlugin_.generatePatches_(state, [], rootScope)
+		}
+	}
 }
 
 function generatePatchesAndFinalize(state: ImmerState, rootScope: ImmerScope) {
@@ -228,7 +364,7 @@ export function handleCrossReference(
 
 			state.callbacks_.push(function crossReferenceCleanup() {
 				// Update the target location with finalized value
-				prepareCopy(target)
+				prepareCopy(target, key)
 
 				const finalizedValue = getFinalValue(state)
 
@@ -244,25 +380,26 @@ export function handleCrossReference(
 			if (target.type_ === ArchType.Set) {
 				if (targetCopy.has(value)) {
 					// Process the value to replace any nested drafts
-					handleValue(value, scope_.handledSet_, scope_)
+					handleValue(value, scope_)
 				}
 			} else {
-				// Maps/objects
-				if (get(targetCopy, key, target.type_) === value) {
-					if (
-						scope_.drafts_.length > 1 &&
-						((target as Exclude<ImmerState, SetState>).assigned_!.get(key) ??
-							false) === true &&
-						target.copy_
-					) {
-						// This might be a non-draft value that has drafts
-						// inside. We do need to recurse here to handle those.
-						handleValue(
-							get(target.copy_, key, target.type_),
-							scope_.handledSet_,
-							scope_
-						)
-					}
+				// Maps/objects/arrays
+				if (scope_.drafts_.length < 2 || !target.copy_) return
+				const {assigned_, allIndicesReassigned_} = target as ProxyArrayState
+				if (
+					get(targetCopy, key, target.type_) === value
+						? assigned_!.get(key) === true
+						: // The array methods plugin moves elements on the copy directly,
+							// so the value may no longer be at the index it was inserted at.
+							allIndicesReassigned_ && targetCopy.includes(value)
+				) {
+					// This might be a non-draft value that has drafts
+					// inside. We do need to recurse here to handle those.
+					handleValue(
+						value,
+						scope_,
+						isWalkedByFreeze(target, target.copy_, key)
+					)
 				}
 			}
 		})
@@ -271,8 +408,8 @@ export function handleCrossReference(
 
 export function handleValue(
 	target: any,
-	handledSet: Set<any>,
-	rootScope: ImmerScope
+	rootScope: ImmerScope,
+	freezable = true
 ) {
 	if (!rootScope.immer_.autoFreeze_ && rootScope.unfinalizedDrafts_ < 1) {
 		// optimization: if an object is not a draft, and we don't have to
@@ -282,37 +419,146 @@ export function handleValue(
 		// See add-data.js perf test
 		return target
 	}
-
-	// Skip if already handled, frozen, or not draftable
-	if (
-		isDraft(target) ||
-		handledSet.has(target) ||
-		!isDraftable(target) ||
-		isFrozen(target)
-	) {
-		return target
+	if (!isDraft(target) && isDraftable(target)) {
+		const strict = rootScope.immer_.shouldUseStrictIteration()
+		// The deep freeze in processResult visits the same keys, so freezing here
+		// lets it stop at this object instead of walking the subtree a second time.
+		const doFreeze = freezable && !strict && shouldAutoFreeze(rootScope)
+		walkValue(
+			target,
+			rootScope,
+			doFreeze ? undefined : (rootScope.handledSet_ ??= new Set()),
+			strict,
+			doFreeze
+		)
 	}
-
-	handledSet.add(target)
-
-	// Process ALL properties/entries
-	each(target, (key, value) => {
-		if (isDraft(value)) {
-			const state: ImmerState = value[DRAFT_STATE]
-			if (isSameScope(state, rootScope)) {
-				// Replace draft with finalized value
-
-				const updatedValue = getFinalValue(state)
-
-				set(target, key, updatedValue, target.type_)
-
-				markStateFinalized(state)
-			}
-		} else if (isDraftable(value)) {
-			// Recursively handle nested values
-			handleValue(value, handledSet, rootScope)
-		}
-	})
-
 	return target
+}
+
+// Walks new data that the recipe put into a draft, such as
+// `draft.list = [...draft.list, item]`. Draft copies are finalized by their own
+// callbacks, but a draft can also sit inside a value that was never drafted,
+// and only a walk finds it. Each draft from this scope is replaced by its final
+// value, and when freezing, each new object is frozen as it is visited.
+// `root` must be draftable and not a draft. Uses an explicit stack, so deep
+// data cannot overflow the call stack.
+//
+// Each object takes one of three paths:
+// - Arrays: indexed loop.
+// - Plain objects: for-in loop.
+// - Everything else (Maps, Sets, draftable class instances, and all objects in
+//   strict mode): the generic `each` loop.
+// The first two cover nearly all RTK-style data and avoid the callback and key
+// array that `each` creates per object. Children are pushed without checking
+// whether they are draftable; the check happens when they are popped.
+function walkValue(
+	root: any,
+	rootScope: ImmerScope,
+	handledSet: Set<any> | undefined,
+	strict: boolean,
+	doFreeze: boolean
+) {
+	const stack: any[] = [root]
+	while (stack.length) {
+		const target = stack.pop()
+		// When freezing, each object is frozen before its children are visited,
+		// so isFrozen alone stops cycles and shared subtrees.
+		if (isFrozen(target) || handledSet?.has(target)) continue
+
+		if (!strict) {
+			// Both loops below: skip primitives, replace drafts from this scope,
+			// leave drafts from an outer produce alone, and push other objects.
+			if (isArray(target)) {
+				const length = target.length
+				let hasObjects = false
+				for (let i = 0; i < length; i++) {
+					const value = target[i]
+					if (value === null || typeof value !== "object") continue
+					hasObjects = true
+					const state: ImmerState | undefined = value[DRAFT_STATE]
+					if (state) {
+						if (isSameScope(state, rootScope)) {
+							const finalValue = getFinalValue(state)
+							target[i] = finalValue
+							markReplacedDraft(state, rootScope)
+							// target is frozen below, so the final deep freeze will not reach an
+							// unmodified draft's base through it. Modified copies are frozen in
+							// freezeDraftCopies.
+							if (doFreeze && !state.modified_) stack.push(finalValue)
+						}
+					} else {
+						stack.push(value)
+					}
+				}
+				// A small object with no nested objects is cheaper to walk again than
+				// to track, and cannot be part of a cycle.
+				if (handledSet && (hasObjects || length > 8)) handledSet.add(target)
+				if (doFreeze) Object.freeze(target)
+				continue
+			}
+
+			if (getPrototypeOf(target) === Object.prototype) {
+				let hasObjects = false
+				let count = 0
+				for (const key in target) {
+					count++
+					const value = target[key]
+					if (value === null || typeof value !== "object") continue
+					hasObjects = true
+					const state: ImmerState | undefined = value[DRAFT_STATE]
+					if (state) {
+						if (isSameScope(state, rootScope)) {
+							const finalValue = getFinalValue(state)
+							target[key] = finalValue
+							markReplacedDraft(state, rootScope)
+							if (doFreeze && !state.modified_) stack.push(finalValue)
+						}
+					} else {
+						stack.push(value)
+					}
+				}
+				if (handledSet && (hasObjects || count > 8)) handledSet.add(target)
+				if (doFreeze) Object.freeze(target)
+				continue
+			}
+
+			// Immer does not look inside class instances without [immerable].
+			if (!isDraftable(target)) continue
+		}
+
+		const targetType = getArchtype(target)
+		// Rebuild Sets from a snapshot so replaced drafts do not remain in the Set
+		// and insertion order is preserved when finalized values are added.
+		handledSet?.add(target)
+		const entries = targetType === ArchType.Set ? new Set(target) : target
+		if (targetType === ArchType.Set) target.clear()
+
+		each(
+			entries,
+			(key, value) => {
+				if (
+					value === null ||
+					(typeof value !== "object" && typeof value !== "function")
+				) {
+					if (targetType === ArchType.Set) target.add(value)
+				} else if (isDraft(value)) {
+					const state: ImmerState = value[DRAFT_STATE]
+					if (isSameScope(state, rootScope)) {
+						// Replace draft with finalized value
+						const updatedValue = getFinalValue(state)
+						set(target, key, updatedValue, targetType)
+						markReplacedDraft(state, rootScope)
+						if (doFreeze && !state.modified_) stack.push(updatedValue)
+					} else if (targetType === ArchType.Set) {
+						target.add(value)
+					}
+				} else {
+					if (isDraftable(value)) stack.push(value)
+					if (targetType === ArchType.Set) target.add(value)
+				}
+			},
+			strict
+		)
+		if (doFreeze) freeze(target)
+	}
 }

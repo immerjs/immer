@@ -9,7 +9,9 @@ import {
 	immerable,
 	nothing,
 	enablePatches,
-	enableMapSet
+	enableMapSet,
+	createDraft,
+	finishDraft
 } from "../src/immer"
 
 enablePatches()
@@ -362,6 +364,28 @@ describe("simple assignment - 7", () => {
 			{op: "remove", path: ["x", key2]}
 		]
 	)
+})
+
+describe("array used as a Map key", () => {
+	const key = ["a", "b"]
+
+	runPatchTests(
+		"",
+		{x: new Map([[key, 1]])},
+		d => {
+			d.x.set(key, 2)
+		},
+		[{op: "replace", path: ["x", key], value: 2}],
+		[{op: "replace", path: ["x", key], value: 1}]
+	)
+
+	test("applies patches with an array key", () => {
+		const [next, patches] = produceWithPatches({x: new Map([[key, 1]])}, d => {
+			d.x.set(key, 3)
+		})
+		expect(patches[0].path).toHaveLength(2)
+		expect(applyPatches({x: new Map([[key, 1]])}, patches)).toEqual(next)
+	})
 })
 
 runPatchTests(
@@ -791,6 +815,89 @@ runPatchTests(
 		{op: "add", path: ["x", 2], value: 3}
 	]
 )
+
+// #1355
+runPatchTests(
+	"arrays - truncate with length, then grow",
+	{x: [1]},
+	d => {
+		d.x.length = 0
+		d.x[1] = 2
+	},
+	[
+		{op: "replace", path: ["x", 0], value: undefined},
+		{op: "add", path: ["x", 1], value: 2}
+	],
+	[
+		{op: "replace", path: ["x", 0], value: 1},
+		{op: "remove", path: ["x", 1]}
+	],
+	{x: [undefined, 2]}
+)
+
+runPatchTests(
+	"arrays - truncate with length, then restore the length",
+	{x: [1, 2]},
+	d => {
+		d.x.length = 0
+		d.x.length = 2
+	},
+	[
+		{op: "replace", path: ["x", 0], value: undefined},
+		{op: "replace", path: ["x", 1], value: undefined}
+	],
+	[
+		{op: "replace", path: ["x", 0], value: 1},
+		{op: "replace", path: ["x", 1], value: 2}
+	],
+	{x: [undefined, undefined]}
+)
+
+runPatchTests(
+	"arrays - truncate with length, then push",
+	{x: [1, 2, 3]},
+	d => {
+		d.x.length = 1
+		d.x.push(4, 5)
+	},
+	[
+		{op: "replace", path: ["x", 1], value: 4},
+		{op: "replace", path: ["x", 2], value: 5}
+	],
+	[
+		{op: "replace", path: ["x", 1], value: 2},
+		{op: "replace", path: ["x", 2], value: 3}
+	],
+	{x: [1, 4, 5]}
+)
+
+runPatchTests(
+	"arrays - truncate with length, then grow back to the same values",
+	{x: [1, 2]},
+	d => {
+		d.x.length = 0
+		d.x[0] = 1
+		d.x[1] = 2
+	},
+	[],
+	[],
+	{x: [1, 2]}
+)
+
+test("arrays - truncate with length, then grow, on a draft from createDraft", () => {
+	// finishDraft is the first place a manual draft learns that patches are wanted
+	const draft = createDraft({x: [1]})
+	draft.x.length = 0
+	draft.x[1] = 2
+	let patches
+	finishDraft(draft, p => {
+		patches = p
+	})
+	expect(patches).toEqual([
+		{op: "replace", path: ["x", 0], value: undefined},
+		{op: "add", path: ["x", 1], value: 2}
+	])
+})
 
 runPatchTests(
 	"arrays - pop twice",
@@ -1795,3 +1902,198 @@ describe.each([false, true, "class_only"])(
 		}
 	}
 )
+
+describe("modifying a draft that is also referenced from a new object", () => {
+	// The draft is finalized while visiting the new object, but its own
+	// changes still need patches at its original location.
+	runPatchTests(
+		"object",
+		{a: {x: 1}},
+		d => {
+			d.b = {inner: d.a}
+			d.a.x = 2
+		},
+		[
+			{op: "replace", path: ["a", "x"], value: 2},
+			{op: "add", path: ["b"], value: {inner: {x: 2}}}
+		],
+		[
+			{op: "replace", path: ["a", "x"], value: 1},
+			{op: "remove", path: ["b"]}
+		],
+		{a: {x: 2}, b: {inner: {x: 2}}}
+	)
+
+	runPatchTests(
+		"array",
+		{a: {x: 1}, list: []},
+		d => {
+			d.a.x = 2
+			d.list.push({inner: d.a})
+		},
+		[
+			{op: "add", path: ["list", 0], value: {inner: {x: 2}}},
+			{op: "replace", path: ["a", "x"], value: 2}
+		],
+		[
+			{op: "remove", path: ["list", 0]},
+			{op: "replace", path: ["a", "x"], value: 1}
+		],
+		{a: {x: 2}, list: [{inner: {x: 2}}]}
+	)
+
+	runPatchTests(
+		"map",
+		{a: {x: 1}},
+		d => {
+			d.b = new Map([["inner", d.a]])
+			d.a.x = 2
+		},
+		[
+			{op: "replace", path: ["a", "x"], value: 2},
+			{op: "add", path: ["b"], value: new Map([["inner", {x: 2}]])}
+		],
+		[
+			{op: "replace", path: ["a", "x"], value: 1},
+			{op: "remove", path: ["b"]}
+		],
+		{a: {x: 2}, b: new Map([["inner", {x: 2}]])}
+	)
+
+	runPatchTests(
+		"set",
+		{a: {x: 1}},
+		d => {
+			d.b = new Set([d.a])
+			d.a.x = 2
+		},
+		[
+			{op: "replace", path: ["a", "x"], value: 2},
+			{op: "add", path: ["b"], value: new Set([{x: 2}])}
+		],
+		[
+			{op: "replace", path: ["a", "x"], value: 1},
+			{op: "remove", path: ["b"]}
+		],
+		{a: {x: 2}, b: new Set([{x: 2}])}
+	)
+
+	describe("nested produce scopes", () => {
+		test("produceWithPatches inside produceWithPatches", () => {
+			const base = {a: {x: 1}}
+			let innerPatches, innerInverse
+			const [next, outerPatches, outerInverse] = produceWithPatches(
+				base,
+				outerDraft => {
+					const [innerNext, p, ip] = produceWithPatches(
+						{c: {y: 1}},
+						innerDraft => {
+							innerDraft.d = {inner: innerDraft.c}
+							innerDraft.c.y = 2
+						}
+					)
+					innerPatches = p
+					innerInverse = ip
+					outerDraft.b = {inner: outerDraft.a, nested: innerNext}
+					outerDraft.a.x = 2
+				}
+			)
+
+			expect(innerPatches).toEqual([
+				{op: "replace", path: ["c", "y"], value: 2},
+				{op: "add", path: ["d"], value: {inner: {y: 2}}}
+			])
+			expect(applyPatches({c: {y: 1}}, innerPatches)).toEqual({
+				c: {y: 2},
+				d: {inner: {y: 2}}
+			})
+			expect(
+				applyPatches({c: {y: 2}, d: {inner: {y: 2}}}, innerInverse)
+			).toEqual({c: {y: 1}})
+
+			expect(outerPatches).toEqual([
+				{op: "replace", path: ["a", "x"], value: 2},
+				{
+					op: "add",
+					path: ["b"],
+					value: {
+						inner: {x: 2},
+						nested: {c: {y: 2}, d: {inner: {y: 2}}}
+					}
+				}
+			])
+			expect(applyPatches(base, outerPatches)).toEqual(next)
+			expect(applyPatches(next, outerInverse)).toEqual(base)
+		})
+
+		test("produceWithPatches inside plain produce", () => {
+			const base = {a: {x: 1}}
+			let innerPatches, innerInverse, independentPatches, independentInverse
+			const next = produce(base, outerDraft => {
+				const [innerNext, p, ip] = produceWithPatches(
+					outerDraft,
+					innerDraft => {
+						innerDraft.b = {inner: innerDraft.a}
+						innerDraft.a.x = 2
+					}
+				)
+				innerPatches = p
+				innerInverse = ip
+
+				const [, p2, ip2] = produceWithPatches({c: {y: 1}}, innerDraft => {
+					innerDraft.d = {inner: innerDraft.c}
+					innerDraft.c.y = 2
+				})
+				independentPatches = p2
+				independentInverse = ip2
+
+				return innerNext
+			})
+
+			expect(next).toEqual({a: {x: 2}, b: {inner: {x: 2}}})
+			expect(innerPatches).toEqual([
+				{op: "replace", path: ["a", "x"], value: 2},
+				{op: "add", path: ["b"], value: {inner: {x: 2}}}
+			])
+			expect(applyPatches(base, innerPatches)).toEqual(next)
+			expect(applyPatches(next, innerInverse)).toEqual(base)
+
+			expect(independentPatches).toEqual([
+				{op: "replace", path: ["c", "y"], value: 2},
+				{op: "add", path: ["d"], value: {inner: {y: 2}}}
+			])
+			expect(applyPatches({c: {y: 1}}, independentPatches)).toEqual({
+				c: {y: 2},
+				d: {inner: {y: 2}}
+			})
+			expect(
+				applyPatches({c: {y: 2}, d: {inner: {y: 2}}}, independentInverse)
+			).toEqual({c: {y: 1}})
+		})
+
+		test("plain produce inside produceWithPatches", () => {
+			const wrap = produce(draft => ({inner: draft}))
+			const base = {a: {x: 1}}
+			const [next, patches, inverse] = produceWithPatches(base, outerDraft => {
+				outerDraft.b = wrap(outerDraft.a)
+				outerDraft.c = produce({tag: 1}, innerDraft => {
+					innerDraft.wrap = {inner: outerDraft.a}
+				})
+				outerDraft.a.x = 2
+			})
+
+			expect(next).toEqual({
+				a: {x: 2},
+				b: {inner: {x: 2}},
+				c: {tag: 1, wrap: {inner: {x: 2}}}
+			})
+			expect(patches).toEqual([
+				{op: "replace", path: ["a", "x"], value: 2},
+				{op: "add", path: ["b"], value: {inner: {x: 2}}},
+				{op: "add", path: ["c"], value: {tag: 1, wrap: {inner: {x: 2}}}}
+			])
+			expect(applyPatches(base, patches)).toEqual(next)
+			expect(applyPatches(next, inverse)).toEqual(base)
+		})
+	})
+})
