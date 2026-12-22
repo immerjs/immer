@@ -25,7 +25,6 @@ import {
 	freeze,
 	current,
 	ImmerScope,
-	registerChildFinalizationCallback,
 	ArchType,
 	MapSetPlugin,
 	AnyMap,
@@ -190,10 +189,10 @@ export class Immer implements ProducersFns {
 	}
 
 	/**
-	 * Pass false to use faster iteration that skips non-enumerable properties
-	 * but still handles symbols for compatibility.
+	 * Pass false to use faster iteration that skips symbols and non-enumerable
+	 * properties.
 	 *
-	 * By default, strict iteration is enabled (includes all own properties).
+	 * By default, strict iteration is disabled (only enumerable string properties).
 	 */
 	setUseStrictIteration(value: boolean) {
 		this.useStrictIteration_ = value
@@ -248,27 +247,12 @@ export function createProxy<T extends Objectish>(
 			: createProxyProxy(value, parent)
 
 	const scope = parent?.scope_ ?? getCurrentScope()
-	scope.drafts_.push(draft)
+	scope.drafts_.push(state)
 
 	// Ensure the parent callbacks are passed down so we actually
 	// track all callbacks added throughout the tree
 	state.callbacks_ = parent?.callbacks_ ?? []
 	state.key_ = key
-
-	if (parent && key !== undefined) {
-		registerChildFinalizationCallback(parent, state, key)
-	} else {
-		// It's a root draft, register it with the scope
-		state.callbacks_.push(function rootDraftCleanup(rootScope) {
-			rootScope.mapSetPlugin_?.fixSetContents(state)
-
-			const {patchPlugin_} = rootScope
-
-			if (state.modified_ && patchPlugin_) {
-				patchPlugin_.generatePatches_(state, [], rootScope)
-			}
-		})
-	}
 
 	return draft as any
 }

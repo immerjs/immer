@@ -22,12 +22,18 @@ import {
 	ENUMERABLE,
 	VALUE,
 	isArray,
-	isArrayIndex
+	isArrayIndex,
+	isIndexKey
 } from "../internal"
 
 interface ProxyBaseState extends ImmerBaseState {
 	parent_?: ImmerState
 	revoke_(): void
+	// The first child draft read from a draft that has no copy yet. Keeping it
+	// here instead of in `copy_` means reading nested data doesn't copy the parent.
+	childKey_?: PropertyKey
+	childDraft_?: Drafted
+	baseIsDraft_: boolean
 }
 
 export interface ProxyObjectState extends ProxyBaseState {
@@ -82,7 +88,10 @@ export function createProxyProxy<T extends Objectish>(
 		revoke_: null as any,
 		isManual_: false,
 		// `callbacks` actually gets assigned in `createProxy`
-		callbacks_: undefined as any
+		callbacks_: undefined as any,
+		childKey_: undefined,
+		childDraft_: undefined,
+		baseIsDraft_: !!(base as any)[DRAFT_STATE]
 	}
 
 	// the traps must target something, a bit like the 'real' base.
@@ -104,6 +113,8 @@ export function createProxyProxy<T extends Objectish>(
 	return [proxy as any, state]
 }
 
+const hasOwn = Object.prototype.hasOwnProperty
+
 /**
  * Object drafts
  */
@@ -111,49 +122,62 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 	get(state, prop) {
 		if (prop === DRAFT_STATE) return state
 
-		let arrayPlugin = state.scope_.arrayMethodsPlugin_
-		const isArrayWithStringProp =
-			state.type_ === ArchType.Array && typeof prop === "string"
-		// Intercept array methods so that we can override
-		// behavior and skip proxy creation for perf
-		if (isArrayWithStringProp) {
-			if (arrayPlugin?.isArrayOperationMethod(prop)) {
-				return arrayPlugin.createMethodInterceptor(state, prop)
-			}
-		}
-
 		const source = latest(state)
-		if (!has(source, prop, state.type_)) {
+		if (!hasOwn.call(source, prop)) {
+			// Intercept array methods so that we can override
+			// behavior and skip proxy creation for perf
+			if (state.type_ === ArchType.Array && typeof prop === "string") {
+				const arrayPlugin = state.scope_.arrayMethodsPlugin_
+				if (arrayPlugin?.isArrayOperationMethod(prop)) {
+					return arrayPlugin.createMethodInterceptor(state, prop)
+				}
+			}
 			// non-existing or non-own property...
 			return readPropFromProto(state, source, prop)
 		}
 		const value = source[prop]
-		if (state.finalized_ || !isDraftable(value)) {
+		if (
+			state.finalized_ ||
+			value === null ||
+			(typeof value !== "object" && typeof value !== "function")
+		) {
 			return value
 		}
 
-		// During mutating array operations, defer proxy creation for array elements
-		// This optimization avoids creating unnecessary proxies during sort/reverse
-		if (
-			isArrayWithStringProp &&
-			(state as ProxyArrayState).operationMethod &&
-			arrayPlugin?.isMutatingArrayMethod(
-				(state as ProxyArrayState).operationMethod!
-			) &&
-			isArrayIndex(prop)
-		) {
-			// Return raw value during mutating operations, create proxy only if modified
-			return value
-		}
 		// Check for existing draft in modified state.
 		// Assigned values are never drafted. This catches any drafts we created, too.
 		if (
-			value === peek(state.base_, prop) ||
+			value ===
+				(state.baseIsDraft_ ? peek(state.base_, prop) : state.base_[prop]) ||
 			isRelocatedBaseRef(state, prop, value)
 		) {
-			prepareCopy(state)
+			if (!isDraftable(value)) return value
+			// During mutating array operations, defer proxy creation for array elements
+			// This optimization avoids creating unnecessary proxies during sort/reverse
+			if (
+				state.type_ === ArchType.Array &&
+				(state as ProxyArrayState).operationMethod &&
+				typeof prop === "string" &&
+				isArrayIndex(prop)
+			) {
+				// Return raw value during mutating operations, create proxy only if modified
+				return value
+			}
 			// Ensure array keys are always numbers
 			const childKey = state.type_ === ArchType.Array ? +(prop as string) : prop
+			if (!state.copy_) {
+				if (state.childDraft_ === undefined) {
+					state.childKey_ = childKey
+					return (state.childDraft_ = createProxy(
+						state.scope_,
+						value,
+						state,
+						childKey
+					))
+				}
+				if (state.childKey_ === childKey) return state.childDraft_
+			}
+			prepareCopy(state, prop)
 			const childDraft = createProxy(state.scope_, value, state, childKey)
 
 			return (state.copy_![childKey] = childDraft)
@@ -171,7 +195,11 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		prop: string /* strictly not, but helps TS */,
 		value
 	) {
-		const desc = getDescriptorFromProto(latest(state), prop)
+		// An own property shadows any setter on the prototype chain
+		const source = latest(state)
+		const desc = hasOwn.call(source, prop)
+			? undefined
+			: getDescriptorFromProto(source, prop)
 		if (desc?.set) {
 			// special case: if this write is captured by a setter, we have
 			// to trigger it with the correct context
@@ -181,10 +209,11 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		if (!state.modified_) {
 			// the last check is because we need to be able to distinguish setting a non-existing to undefined (which is a change)
 			// from setting an existing property with value undefined to undefined (which is not a change)
-			const current = peek(latest(state), prop)
+			const current = cachedChild(state, prop) ?? peek(latest(state), prop)
 			// special case, if we assigning the original value to a draft, we can ignore the assignment
 			const currentState: ProxyObjectState = current?.[DRAFT_STATE]
 			if (currentState && currentState.base_ === value) {
+				prepareCopy(state, prop)
 				state.copy_![prop] = value
 				// The property still holds its base value, so nothing was assigned
 				// and nothing was deleted. `false` here reads as a deletion later.
@@ -196,7 +225,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 				(value !== undefined || has(state.base_, prop, state.type_))
 			)
 				return true
-			prepareCopy(state)
+			prepareCopy(state, prop)
 			markChanged(state)
 		}
 
@@ -217,7 +246,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 		return true
 	},
 	deleteProperty(state, prop: string) {
-		prepareCopy(state)
+		prepareCopy(state, prop)
 		// The `undefined` check is a fast path for pre-existing keys.
 		if (peek(state.base_, prop) !== undefined || prop in state.base_) {
 			state.assigned_!.set(prop, false)
@@ -241,7 +270,7 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 			[WRITABLE]: true,
 			[CONFIGURABLE]: state.type_ !== ArchType.Array || prop !== "length",
 			[ENUMERABLE]: desc[ENUMERABLE],
-			[VALUE]: owner[prop]
+			[VALUE]: cachedChild(state, prop) ?? owner[prop]
 		}
 	},
 	defineProperty() {
@@ -259,16 +288,27 @@ export const objectTraps: ProxyHandler<ProxyState> = {
  * Array drafts
  */
 
-const arrayTraps: ProxyHandler<[ProxyArrayState]> = {}
-// Use `for..in` instead of `each` to work around a weird
-// prod test suite issue
-for (let key in objectTraps) {
-	let fn = objectTraps[key as keyof typeof objectTraps] as Function
-	// @ts-ignore
-	arrayTraps[key] = function () {
-		const args = arguments
-		args[0] = args[0][0]
-		return fn.apply(this, args)
+const arrayTraps: ProxyHandler<[ProxyArrayState]> = {
+	get(state, prop, receiver) {
+		return objectTraps.get!(state[0], prop, receiver)
+	},
+	has(state, prop) {
+		return prop in latest(state[0])
+	},
+	ownKeys(state) {
+		return Reflect.ownKeys(latest(state[0]))
+	},
+	getOwnPropertyDescriptor(state, prop) {
+		return objectTraps.getOwnPropertyDescriptor!(state[0], prop)
+	},
+	defineProperty() {
+		die(11)
+	},
+	getPrototypeOf(state) {
+		return getPrototypeOf(state[0].base_)
+	},
+	setPrototypeOf() {
+		die(12)
 	}
 }
 arrayTraps.deleteProperty = function (state, prop) {
@@ -287,11 +327,17 @@ arrayTraps.set = function (state, prop, value) {
 	return objectTraps.set!.call(this, state[0], prop, value, state[0])
 }
 
+function cachedChild(state: ProxyState, prop: PropertyKey) {
+	if (state.copy_ || state.childDraft_ === undefined) return undefined
+	const key = state.type_ === ArchType.Array ? +(prop as string) : prop
+	return state.childKey_ === key ? state.childDraft_ : undefined
+}
+
 // Access a property without creating an Immer draft.
 function peek(draft: Drafted, prop: PropertyKey) {
 	const state = draft[DRAFT_STATE]
-	const source = state ? latest(state) : draft
-	return source[prop]
+	if (!state) return draft[prop]
+	return cachedChild(state, prop) ?? latest(state)[prop]
 }
 
 // Reordering array methods (reverse, sort) from the array-methods plugin run
@@ -315,7 +361,10 @@ function isRelocatedBaseRef(state: ImmerState, prop: PropertyKey, value: any) {
 	) {
 		return false
 	}
-	return (state as ProxyArrayState).baseRefs_!.has(value)
+	// Built on first use: most producers never read an element after a
+	// reordering call, and building the set is O(n)
+	const arrayState = state as ProxyArrayState
+	return (arrayState.baseRefs_ ??= new Set(arrayState.base_)).has(value)
 }
 
 function readPropFromProto(state: ImmerState, source: any, prop: PropertyKey) {
@@ -345,22 +394,34 @@ function getDescriptorFromProto(
 }
 
 export function markChanged(state: ImmerState) {
-	if (!state.modified_) {
-		state.modified_ = true
-		if (state.parent_) {
-			markChanged(state.parent_)
-		}
+	let current: ImmerState | undefined = state
+	while (current && !current.modified_) {
+		current.modified_ = true
+		const parent: ImmerState | undefined = current.parent_
+		// A parent that only handed out a cached child has no copy yet
+		if (parent && !parent.copy_ && parent.type_ < ArchType.Map)
+			prepareCopy(parent, current.key_)
+		current = parent
 	}
 }
 
-export function prepareCopy(state: ImmerState) {
+// `key` is a property being read or written. If it is an integer key, the
+// object is probably a lookup table keyed by id, which copies faster another way.
+export function prepareCopy(state: ImmerState, key?: PropertyKey) {
 	if (!state.copy_) {
 		// Actually create the `assigned_` map now that we
 		// know this is a modified draft.
 		state.assigned_ = new Map()
 		state.copy_ = shallowCopy(
 			state.base_,
-			state.scope_.immer_.useStrictShallowCopy_
+			state.scope_.immer_.useStrictShallowCopy_,
+			state.type_ === ArchType.Object && isIndexKey(key)
 		)
+		const childDraft = (state as ProxyState).childDraft_
+		if (childDraft !== undefined) {
+			const proxyState = state as ProxyState
+			state.copy_[proxyState.childKey_ as any] = childDraft
+			proxyState.childKey_ = proxyState.childDraft_ = undefined
+		}
 	}
 }
