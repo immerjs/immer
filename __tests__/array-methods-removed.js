@@ -98,3 +98,27 @@ for (const enabled of [false, true]) {
 		})
 	}
 }
+
+test("splice does not read unrelated elements when the plugin is enabled", () => {
+	enableArrayMethods()
+	let reads = 0
+	const unrelated = new Proxy(Object.freeze({}), {
+		get(target, key) {
+			reads++
+			return Reflect.get(target, key)
+		}
+	})
+	const {produce} = new Immer({autoFreeze: false})
+	const base = [unrelated, {id: 1}, unrelated, unrelated]
+	const next = produce(base, draft => {
+		const [removed] = draft.splice(1, 1)
+		removed.id = 2
+		draft.push(removed)
+	})
+	clearPlugin(PluginArrayMethods)
+
+	expect(reads).toBe(0)
+	expect(base[1].id).toBe(1)
+	expect(next).toHaveLength(4)
+	expect(next[3]).toEqual({id: 2})
+})

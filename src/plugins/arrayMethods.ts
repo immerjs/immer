@@ -10,9 +10,8 @@ import {
 
 /**
  * Methods that directly modify the array in place.
- * All except `splice` operate on the internal copy. `pop` and `shift`
- * first read their removed value through the normal proxy. `splice`
- * uses the normal proxy throughout to preserve native argument coercion.
+ * All of them operate on the internal copy. `pop`, `shift` and `splice`
+ * first read their removed values through the normal proxy.
  */
 type MutatingArrayMethod =
 	| "push"
@@ -67,8 +66,7 @@ export type ArrayOperationMethod = MutatingArrayMethod | NonMutatingArrayMethod
  * significantly improving performance for array-heavy operations.
  *
  * **Mutating methods**:
- * Most operate directly on the copy; pop and shift first draft removed values.
- * splice uses the normal proxy to preserve removed drafts and argument coercion.
+ * Operate directly on the copy; pop, shift and splice first draft removed values.
  *
  * **Non-mutating methods** fall into categories:
  * - **Subset operations** (filter, slice, find, findLast): Return draft proxies - mutations track
@@ -257,6 +255,51 @@ export function enableArrayMethods() {
 	}
 
 	/**
+	 * Reads a range through the proxy, so that items about to be removed are
+	 * returned as drafts. Newly inserted objects stay undrafted.
+	 */
+	function draftRemovedItems(
+		state: ProxyArrayState,
+		start: number,
+		end: number
+	) {
+		const previousOperation = state.operationMethod
+		state.operationMethod = undefined
+		try {
+			for (let i = start; i < end; i++) void state.draft_[i]
+		} finally {
+			state.operationMethod = previousOperation
+		}
+	}
+
+	/**
+	 * Drafts only the removed items, then splices `state.copy_` directly so the
+	 * items that shift position are never read through the proxy.
+	 */
+	function handleSplice(state: ProxyArrayState, args: any[]) {
+		const length = latest(state).length
+		// Convert each argument to an integer once, in the same order as native
+		const start = normalizeSliceIndex(Math.trunc(args[0]) || 0, length)
+		const deleteCount =
+			args.length > 1
+				? Math.min(Math.max(Math.trunc(args[1]) || 0, 0), length - start)
+				: args.length && length - start
+		const inserted = args.slice(2)
+
+		// Return before copying, to preserve structural sharing
+		if (!deleteCount && !inserted.length) return []
+
+		draftRemovedItems(state, start, start + deleteCount)
+		prepareCopy(state)
+		const removed = state.copy_!.splice(start, deleteCount, ...inserted)
+		markArrayChanged(state)
+		// Replacing items one for one leaves every other index in place
+		if (deleteCount !== inserted.length) markAllIndicesReassigned(state)
+		handleInsertedValues(state, start, inserted)
+		return removed
+	}
+
+	/**
 	 * Handles reordering operations (reverse, sort) that change element order.
 	 *
 	 * Operates directly on `state.copy_` and marks all indices as reassigned
@@ -335,27 +378,13 @@ export function enableArrayMethods() {
 		return function interceptedMethod(...args: any[]) {
 			const method = originalMethod
 			if (method === "splice") {
-				// Splice arguments can coerce or mutate the array. Let the native
-				// method read through the proxy without normalizing them twice.
-				const previousOperation = state.operationMethod
-				state.operationMethod = undefined
-				try {
-					return Reflect.apply(Array.prototype[method], state.draft_, args)
-				} finally {
-					state.operationMethod = previousOperation
-				}
+				return handleSplice(state, args)
 			}
 			if (method === "pop" || method === "shift") {
-				// Draft only the removed item before mutating the internal copy.
 				const length = latest(state).length
 				if (length > 0) {
-					const previousOperation = state.operationMethod
-					state.operationMethod = undefined
-					try {
-						void state.draft_[method === "pop" ? length - 1 : 0]
-					} finally {
-						state.operationMethod = previousOperation
-					}
+					const index = method === "pop" ? length - 1 : 0
+					draftRemovedItems(state, index, index + 1)
 				}
 			}
 
