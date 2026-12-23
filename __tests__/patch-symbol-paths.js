@@ -47,5 +47,20 @@ describe.each([false, true])(
 			expect(api.applyPatches(replay, inverse).nested[first].count).toBe(0)
 			expect(base.nested[first].count).toBe(0)
 		})
+
+		it("formats symbol path segments when applyPatches cannot resolve a path", () => {
+			const missing = Symbol("missing")
+			const api = new Immer({autoFreeze})
+			const isProd = process.env.NODE_ENV === "production"
+			expect(() =>
+				api.applyPatches({}, [
+					{op: "replace", path: [missing, "count"], value: 1}
+				])
+			).toThrow(
+				isProd
+					? "[Immer] minified error nr: 18"
+					: "[Immer] Cannot apply patch, path doesn't resolve: Symbol(missing)/count"
+			)
+		})
 	}
 )

@@ -123,6 +123,11 @@ export function enablePatches() {
 		return path
 	}
 
+	const formatPath = (path: PatchPath): string =>
+		path
+			.map((p: PropertyKey) => (typeof p === "symbol" ? p.toString() : p))
+			.join("/")
+
 	// NEW: Add resolvePath helper function
 	function resolvePath(base: any, path: PatchPath): any {
 		let current = base
@@ -130,7 +135,7 @@ export function enablePatches() {
 			const key = path[i]
 			current = get(current, key)
 			if (!isObjectish(current) || current === null) {
-				throw new Error(`Cannot resolve path at '${path.join("/")}'`)
+				throw new Error(`Cannot resolve path at '${formatPath(path)}'`)
 			}
 		}
 		return current
@@ -375,7 +380,7 @@ export function enablePatches() {
 				if (isFunction(base) && p === PROTOTYPE) die(errorOffset + 3)
 				base = get(base, p)
 				if (base === null || !isObjectish(base))
-					die(errorOffset + 2, path.join("/"))
+					die(errorOffset + 2, formatPath(path))
 			}
 
 			const type = getArchtype(base)
