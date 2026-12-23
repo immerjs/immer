@@ -13,6 +13,8 @@
       },
       "import": {
         "types": "./dist/immer.d.ts",
+        "development": "./dist/immer.development.mjs",
+        "production": "./dist/immer.production.mjs",
         "default": "./dist/immer.mjs"
       },
       "require": {
