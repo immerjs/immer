@@ -45,7 +45,6 @@ export default defineConfig({
 		resolveSnapshotPath: (testPath: string, snapExtension: string) =>
 			testPath.replace("__tests__", "__tests__/__prod_snapshots__") +
 			snapExtension,
-		reporters: ["default", "./vitest-custom-reporter.ts"],
 		// Ensure deps are processed through Vite's transform pipeline
 		deps: {
 			optimizer: {
