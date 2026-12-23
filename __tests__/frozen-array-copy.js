@@ -79,7 +79,7 @@ function runTests(name) {
 		})
 
 		it("does not call a custom iterator when copying a frozen array", () => {
-			const iterator = vi.fn(function*() {
+			const iterator = vi.fn(function* () {
 				yield "wrong"
 			})
 			const list = [{a: 1}, {a: 2}]
