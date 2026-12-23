@@ -249,8 +249,8 @@ export const objectTraps: ProxyHandler<ProxyState> = {
 	},
 	deleteProperty(state, prop: string) {
 		prepareCopy(state, prop)
-		// The `undefined` check is a fast path for pre-existing keys.
-		if (peek(state.base_, prop) !== undefined || prop in state.base_) {
+		// Deleting an inherited property is a no-op, so only own keys count
+		if (hasOwn.call(state.base_, prop)) {
 			state.assigned_!.set(prop, false)
 			markChanged(state)
 		} else {
