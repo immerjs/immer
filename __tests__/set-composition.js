@@ -1,5 +1,12 @@
 "use strict"
-import {Immer, enableMapSet, isDraft, original} from "../src/immer"
+import {
+	Immer,
+	createDraft,
+	enableMapSet,
+	finishDraft,
+	isDraft,
+	original
+} from "../src/immer"
 
 enableMapSet()
 
@@ -88,6 +95,98 @@ describe.runIf(Set.prototype.union).each([true, false])(
 					expect(nested.intersection(new Set([a])).size).toBe(1)
 				})
 			})
+		})
+
+		it("supports set-like objects whose keys() returns a non-iterable iterator", () => {
+			const makeSetLike = items => ({
+				size: items.length,
+				has(value) {
+					return items.includes(value)
+				},
+				keys() {
+					let i = 0
+					return {
+						next() {
+							return i < items.length
+								? {value: items[i++], done: false}
+								: {value: undefined, done: true}
+						}
+					}
+				}
+			})
+
+			const base = {left: new Set([a, b])}
+			for (const method of methods) {
+				const expected = new Set([a, b])[method](makeSetLike([b, c]))
+				produce(base, draft => {
+					const result = draft.left[method](makeSetLike([b, c]))
+					expect(
+						typeof result === "boolean" ? result : [...result].map(unwrap)
+					).toEqual(typeof expected === "boolean" ? expected : [...expected])
+				})
+			}
+		})
+
+		it("supports infinite set-like objects without calling keys()", () => {
+			const evens = {
+				size: Infinity,
+				has: n => typeof n === "number" && n % 2 === 0,
+				keys() {
+					throw new Error("should not be called")
+				}
+			}
+
+			produce(new Set([1, 2, 3, 4]), draft => {
+				expect([...draft.intersection(evens)]).toEqual([2, 4])
+				expect([...draft.difference(evens)]).toEqual([1, 3])
+				expect(draft.isSubsetOf(evens)).toBe(false)
+				expect(draft.isDisjointFrom(evens)).toBe(false)
+			})
+		})
+
+		it("forwards iterator return() on early exit", () => {
+			let closed = false
+			const items = [1, 2, 3]
+			const setLike = {
+				size: items.length,
+				has: v => items.includes(v),
+				keys() {
+					let i = 0
+					return {
+						next() {
+							return i < items.length
+								? {value: items[i++], done: false}
+								: {value: undefined, done: true}
+						},
+						return() {
+							closed = true
+							return {value: undefined, done: true}
+						}
+					}
+				}
+			}
+
+			// Larger receiver makes ES2025 isDisjointFrom iterate setLike.keys()
+			produce(new Set([2, 10, 20, 30]), draft => {
+				expect(draft.isDisjointFrom(setLike)).toBe(false)
+			})
+			expect(closed).toBe(true)
+		})
+
+		it("throws TypeError on set-like objects missing has", () => {
+			const invalid = {
+				size: 0,
+				keys: () => [][Symbol.iterator]()
+			}
+			produce(new Set([1]), draft => {
+				expect(() => draft.union(invalid)).toThrow(TypeError)
+			})
+		})
+
+		it("throws revoked draft error when called on a revoked DraftSet", () => {
+			const draft = createDraft(new Set([1]))
+			finishDraft(draft)
+			expect(() => draft.union(null)).toThrow(/revoked/i)
 		})
 	}
 )
