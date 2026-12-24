@@ -365,21 +365,66 @@ export function enableMapSet() {
 		const method = (Set.prototype as any)[name]
 		if (method)
 			(DraftSet.prototype as any)[name] = function (other: any) {
+				assertUnrevoked(this[DRAFT_STATE])
 				const values = new Map()
-				const toOriginals = (source: any) =>
+				const unwrap = (value: any) => {
+					let original: any = value
+					let state
+					// In a nested producer, the base of a draft can be a draft too
+					while ((state = getProxyDraft(original))) original = state.base_
+					return original
+				}
+				const toOriginals = (source: any, preferExisting = false) =>
 					new Set(
 						Array.from(source.keys(), value => {
-							let original: any = value
-							let state
-							// In a nested producer, the base of a draft can be a draft too
-							while ((state = getProxyDraft(original))) original = state.base_
-							values.set(original, value)
+							const original = unwrap(value)
+							if (!preferExisting || !values.has(original))
+								values.set(original, value)
 							return original
 						})
 					)
-				// Leave invalid arguments to the native method, which throws
-				if (other.size >= 0) other = toOriginals(other)
-				const result = method.call(toOriginals(this), other)
+				const thisOriginals = toOriginals(this)
+				let otherArg = other
+				if (other instanceof Set || other instanceof Map) {
+					otherArg = toOriginals(other, true)
+				} else if (
+					other !== null &&
+					typeof other === "object" &&
+					typeof other.has === "function" &&
+					typeof other.keys === "function"
+				) {
+					otherArg = {
+						get size() {
+							return other.size
+						},
+						has(original: any) {
+							if (other.has(original)) return true
+							const draft = values.get(original)
+							return draft !== undefined && draft !== original
+								? Boolean(other.has(draft))
+								: false
+						},
+						keys() {
+							const iter = other.keys()
+							return {
+								next() {
+									const step = iter.next()
+									if (step.done) return step
+									const value = step.value
+									const original = unwrap(value)
+									if (!values.has(original)) values.set(original, value)
+									return {value: original, done: false}
+								},
+								return() {
+									return typeof iter.return === "function"
+										? iter.return()
+										: {value: undefined, done: true}
+								}
+							}
+						}
+					}
+				}
+				const result = method.call(thisOriginals, otherArg)
 				return isSet(result)
 					? new Set(Array.from(result, value => values.get(value)))
 					: result
