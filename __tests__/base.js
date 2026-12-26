@@ -421,6 +421,26 @@ function runBaseTest(
 						expect(next).toBe(base)
 					})
 
+					it("sort() keeps an already sorted list even after reading an item", () => {
+						const base = {list: [{id: 1}, {id: 2}]}
+						const [next, patches] = produceWithPatches(base, d => {
+							const first = d.list[0]
+							d.list.sort((a, b) => a.id - b.id)
+							expect(d.list[0]).toBe(first)
+						})
+						expect(next).toBe(base)
+						expect(patches).toEqual([])
+					})
+
+					it("reverse() keeps the list when only a sibling changes", () => {
+						const base = {list: [1, 2, 1], count: 0}
+						const next = produce(base, d => {
+							d.list.reverse()
+							d.count++
+						})
+						expect(next.list).toBe(base.list)
+					})
+
 					it("no-op splice() on an array inside a Set preserves the array's identity", () => {
 						const arr = [1, 2, 3]
 						const base = new Set([arr, {x: 1}])

@@ -1,5 +1,8 @@
 import {
+	AnyArray,
 	PluginArrayMethods,
+	getValue,
+	is,
 	latest,
 	loadPlugin,
 	markChanged,
@@ -256,6 +259,16 @@ export function enableArrayMethods() {
 		return result
 	}
 
+	// An earlier read can put a draft in the copy without changing the item.
+	function hasSameOrder(base: AnyArray, copy: AnyArray) {
+		for (let i = copy.length - 1; i >= 0; i--) {
+			const value = copy[i]
+			const before = base[i]
+			if (!is(value, before) && !is(getValue(value), before)) return false
+		}
+		return true
+	}
+
 	/**
 	 * Handles reordering operations (reverse, sort) that change element order.
 	 *
@@ -278,6 +291,7 @@ export function enableArrayMethods() {
 		prepareCopy(state)
 		const copy = state.copy_!
 		copy[method as "sort" | "reverse"](...args)
+		if (!state.modified_ && hasSameOrder(state.base_, copy)) return state.draft_
 		markAllIndicesReassigned(state)
 		markChanged(state)
 		return state.draft_
