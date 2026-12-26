@@ -25,7 +25,6 @@ import {
 	freeze,
 	current,
 	ImmerScope,
-	registerChildFinalizationCallback,
 	ArchType,
 	MapSetPlugin,
 	AnyMap,
@@ -138,8 +137,15 @@ export class Immer implements ProducersFns {
 	produceWithPatches: IProduceWithPatches = (base: any, recipe?: any): any => {
 		// curried invocation
 		if (isFunction(base)) {
-			return (state: any, ...args: any[]) =>
-				this.produceWithPatches(state, (draft: any) => base(draft, ...args))
+			const defaultBase = recipe
+			const self = this
+			return function curriedProduceWithPatches(
+				this: any,
+				state = defaultBase,
+				...args: any[]
+			) {
+				return self.produceWithPatches(state, (draft: any) => base.call(this, draft, ...args)) // prettier-ignore
+			}
 		}
 
 		let patches: Patch[], inversePatches: Patch[]
@@ -254,21 +260,6 @@ export function createProxy<T extends Objectish>(
 	// track all callbacks added throughout the tree
 	state.callbacks_ = parent?.callbacks_ ?? []
 	state.key_ = key
-
-	if (parent) {
-		registerChildFinalizationCallback(parent, state, key)
-	} else {
-		// It's a root draft, register it with the scope
-		state.callbacks_.push(function rootDraftCleanup(rootScope) {
-			rootScope.mapSetPlugin_?.fixSetContents(state)
-
-			const {patchPlugin_} = rootScope
-
-			if (state.modified_ && patchPlugin_) {
-				patchPlugin_.generatePatches_(state, [], rootScope)
-			}
-		})
-	}
 
 	return draft as any
 }

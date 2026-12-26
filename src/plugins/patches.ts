@@ -11,7 +11,8 @@ import {
 	each,
 	has,
 	getArchtype,
-	getPrototypeOf,
+	shallowCopy,
+	StrictMode,
 	isSet,
 	isMap,
 	loadPlugin,
@@ -47,14 +48,14 @@ export function enablePatches() {
 		)
 	}
 
-	function getPath(state: ImmerState, path: PatchPath = []): PatchPath | null {
-		// A child draft can have undefined as its Map key.
-		if (state.parent_) {
-			// Step 2: Validate the key is still valid in parent
-
-			const parentCopy = state.parent_!.copy_ ?? state.parent_!.base_
-			const proxyDraft = getProxyDraft(get(parentCopy, state.key_!))
+	function getPath(target: ImmerState, path: PatchPath = []): PatchPath | null {
+		let state = target
+		// Walk to the root even when a Map key is undefined.
+		while (state.parent_) {
+			const parent = state.parent_
+			const parentCopy = parent.copy_ ?? parent.base_
 			const valueAtKey = get(parentCopy, state.key_!)
+			const proxyDraft = getProxyDraft(valueAtKey)
 
 			if (valueAtKey === undefined) {
 				return null
@@ -70,19 +71,19 @@ export function enablePatches() {
 				return null // Different draft
 			}
 
-			// Step 3: Handle Set case specially
-			const isSet = state.parent_!.type_ === ArchType.Set
+			// Handle Set case specially
+			const isSet = parent.type_ === ArchType.Set
 			let key: string | number
 
 			if (isSet) {
 				// For Sets, find the index in the drafts_ map
-				const setParent = state.parent_ as SetState
+				const setParent = parent as SetState
 				key = Array.from(setParent.drafts_.keys()).indexOf(state.key_)
 			} else {
 				key = state.key_ as string | number
 			}
 
-			// Step 4: Validate key still exists in parent
+			// Validate key still exists in parent
 			if (!((isSet && parentCopy.size > key) || has(parentCopy, key))) {
 				return null // Key deleted
 			}
@@ -93,22 +94,17 @@ export function enablePatches() {
 			// patch at the child's new index is redundant and, for an index past the
 			// base length, points at a path that does not exist yet when it is applied.
 			if (
-				state.parent_!.type_ === ArchType.Array &&
-				(state.parent_ as ProxyArrayState).allIndicesReassigned_
+				parent.type_ === ArchType.Array &&
+				(parent as ProxyArrayState).allIndicesReassigned_
 			) {
 				return null
 			}
 
-			// Step 5: Add key to path
 			path.push(key)
+			state = parent
 		}
 
-		// Step 6: Recurse to parent if exists
-		if (state.parent_) {
-			return getPath(state.parent_, path)
-		}
-
-		// Step 7: At root - reverse path and validate
+		// At root - reverse path and validate
 		path.reverse()
 
 		try {
@@ -194,34 +190,44 @@ export function enablePatches() {
 			;[patches, inversePatches] = [inversePatches, patches]
 		}
 
-		const allReassigned = state.allIndicesReassigned_ === true
-
-		// Process replaced indices.
-		for (let i = 0; i < base_.length; i++) {
+		const baseLength = base_.length
+		const pushReplace = (i: number) => {
 			const copiedItem = copy_[i]
 			const baseItem = base_[i]
-
-			const isAssigned = allReassigned || assigned_?.get(i.toString())
-			if (isAssigned && copiedItem !== baseItem) {
-				const childState = copiedItem?.[DRAFT_STATE]
-				if (childState && childState.modified_) {
-					// Skip - let the child generate its own patches
-					continue
-				}
-				const path = basePath.concat([i])
-				patches.push({
-					op: REPLACE,
-					path,
-					// Need to maybe clone it, as it can in fact be the original value
-					// due to the base/copy inversion at the start of this function
-					value: clonePatchValueIfNeeded(copiedItem)
-				})
-				inversePatches.push({
-					op: REPLACE,
-					path,
-					value: clonePatchValueIfNeeded(baseItem)
-				})
+			if (copiedItem === baseItem) return
+			const childState = copiedItem?.[DRAFT_STATE]
+			if (childState && childState.modified_) {
+				// Skip - let the child generate its own patches
+				return
 			}
+			const path = basePath.concat([i])
+			patches.push({
+				op: REPLACE,
+				path,
+				// Need to maybe clone it, as it can in fact be the original value
+				// due to the base/copy inversion at the start of this function
+				value: clonePatchValueIfNeeded(copiedItem)
+			})
+			inversePatches.push({
+				op: REPLACE,
+				path,
+				value: clonePatchValueIfNeeded(baseItem)
+			})
+		}
+
+		// Process replaced indices.
+		if (state.allIndicesReassigned_ === true) {
+			for (let i = 0; i < baseLength; i++) pushReplace(i)
+		} else if (assigned_) {
+			// Visit only the assigned indices, in ascending order, instead of
+			// scanning the whole array
+			const indices: number[] = []
+			assigned_.forEach((isAssigned, key) => {
+				const i = +key
+				if (isAssigned && i < baseLength && "" + i === key) indices.push(i)
+			})
+			if (indices.length > 1) indices.sort((x, y) => x - y)
+			for (let j = 0; j < indices.length; j++) pushReplace(indices[j])
 		}
 
 		// Process added indices.
@@ -280,6 +286,7 @@ export function enablePatches() {
 		inversePatches: Patch[]
 	) {
 		let {base_, copy_} = state
+		const newInverse: Patch[] = []
 
 		let i = 0
 		base_.forEach((value: any) => {
@@ -290,7 +297,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: ADD,
 					path,
 					value
@@ -307,7 +314,7 @@ export function enablePatches() {
 					path,
 					value
 				})
-				inversePatches.unshift({
+				newInverse.push({
 					op: REMOVE,
 					path,
 					value
@@ -315,6 +322,8 @@ export function enablePatches() {
 			}
 			i++
 		})
+		for (let j = newInverse.length - 1; j >= 0; j--)
+			inversePatches.push(newInverse[j])
 	}
 
 	function generateReplacementPatches_(
@@ -344,10 +353,10 @@ export function enablePatches() {
 				const parentType = getArchtype(base)
 				let p = path[i]
 				if (
+					parentType !== ArchType.Map &&
 					typeof p !== "string" &&
 					typeof p !== "number" &&
-					typeof p !== "symbol" &&
-					parentType !== ArchType.Map
+					typeof p !== "symbol"
 				) {
 					p = "" + p
 				}
@@ -365,7 +374,10 @@ export function enablePatches() {
 			}
 
 			const type = getArchtype(base)
-			const value = deepClonePatchValue(patch.value) // used to clone patch to ensure original patch is not modified, see #411
+			const value = deepClonePatchValue(
+				patch.value,
+				(draft as any)[DRAFT_STATE].scope_.immer_.useStrictShallowCopy_
+			) // used to clone patch to ensure original patch is not modified, see #411
 			const key = path[path.length - 1]
 			switch (op) {
 				case REPLACE:
@@ -417,24 +429,36 @@ export function enablePatches() {
 	// optimize: this is quite a performance hit, can we detect intelligently when it is needed?
 	// E.g. auto-draft when new objects from outside are assigned and modified?
 	// (See failing test when deepClone just returns obj)
-	function deepClonePatchValue<T>(obj: T): T
-	function deepClonePatchValue(obj: any) {
+	function deepClonePatchValue<T>(obj: T, strict: StrictMode): T
+	function deepClonePatchValue(obj: any, strict: StrictMode) {
 		if (!isDraftable(obj)) return obj
-		if (isArray(obj)) return obj.map(deepClonePatchValue)
+		if (isArray(obj))
+			return obj.map(value => deepClonePatchValue(value, strict))
 		if (isMap(obj))
 			return new Map(
-				Array.from(obj.entries()).map(([k, v]) => [k, deepClonePatchValue(v)])
+				Array.from(obj.entries()).map(([k, v]) => [
+					k,
+					deepClonePatchValue(v, strict)
+				])
 			)
-		if (isSet(obj)) return new Set(Array.from(obj).map(deepClonePatchValue))
-		const cloned = Object.create(getPrototypeOf(obj))
-		for (const key in obj) cloned[key] = deepClonePatchValue(obj[key])
+		if (isSet(obj))
+			return new Set(
+				Array.from(obj).map(value => deepClonePatchValue(value, strict))
+			)
+		const cloned = shallowCopy(obj, strict)
+		each(cloned, (key, value) => {
+			if (isObjectish(value)) cloned[key] = deepClonePatchValue(value, strict)
+		})
 		if (has(obj, immerable)) cloned[immerable] = obj[immerable]
 		return cloned
 	}
 
 	function clonePatchValueIfNeeded<T>(obj: T): T {
 		if (isDraft(obj)) {
-			return deepClonePatchValue(obj)
+			return deepClonePatchValue(
+				obj,
+				(obj as any)[DRAFT_STATE].scope_.immer_.useStrictShallowCopy_
+			)
 		} else return obj
 	}
 

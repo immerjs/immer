@@ -72,7 +72,7 @@ If you want to pass a recipe callback around, you can type it using `Draft` and 
 import {produce} from "immer"
 import type {Draft} from "immer"
 
-type Recipe<S> = (draft: Draft<S>) => void | S
+type Recipe<S> = (draft: Draft<S>) => void | Draft<S>
 
 function updateState<S>(
 	setState: (updater: (prev: S) => S) => void,

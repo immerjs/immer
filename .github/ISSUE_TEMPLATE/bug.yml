@@ -1,0 +1,54 @@
+name: 🐛 Bug report
+description: Something breaks with supported data
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [What Immer supports](https://immerjs.github.io/immer/supported-behavior) first. Patches that are correct but not minimal are not bugs.
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: How did you find this?
+      options:
+        - It happened in an app or library I work on
+        - I noticed it while reading or testing Immer
+        - I asked an AI tool, fuzzer or scanner to look for bugs
+    validations:
+      required: true
+  - type: textarea
+    id: usage
+    attributes:
+      label: Where does this happen in real code?
+      description: Show the code that hit it, simplified if needed. Write "none" if you don't know of any.
+    validations:
+      required: true
+  - type: dropdown
+    id: effect
+    attributes:
+      label: What goes wrong?
+      options:
+        - The original data was changed
+        - The result is wrong or an update is missing
+        - The result contains a draft or a revoked proxy
+        - Patches don't replay to the same result
+        - An unchanged value got a new reference
+        - It throws or never finishes
+        - It is slower or larger than before
+        - It differs from plain JavaScript in another way
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: A small runnable example or a failing test. Include expected and actual results.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Immer version
+      description: We only accept reports against the latest version. If an older version worked, name it too.
+    validations:
+      required: true

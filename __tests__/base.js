@@ -31,6 +31,74 @@ vi.setConfig({
 
 const isProd = process.env.NODE_ENV === "production"
 
+function trackSiblingReads() {
+	let reads = 0
+	const sibling = new Proxy(Object.freeze({}), {
+		get(target, key) {
+			reads++
+			return Reflect.get(target, key)
+		}
+	})
+	return {sibling, reads: () => reads}
+}
+
+test("replacing a drafted property does not read unrelated siblings", () => {
+	const {produce} = new Immer()
+	const {sibling, reads} = trackSiblingReads()
+	const list = Array.from({length: 20}, () => ({}))
+	const base = Object.freeze({
+		item: {value: 1},
+		other: {value: 4},
+		sibling,
+		list
+	})
+	const result = produce(base, draft => {
+		draft.list.forEach(item => void item)
+		const other = draft.other
+		draft.item.value++
+		draft.history = {item: draft.item}
+		draft.item = {value: 3}
+		other.value++
+	})
+
+	expect(reads()).toBe(0)
+	expect(result.history.item.value).toBe(2)
+	expect(result.item.value).toBe(3)
+	expect(result.other.value).toBe(5)
+	expect(result.sibling).toBe(sibling)
+})
+
+test("overwriting repeated references does not inspect unrelated siblings", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	const {sibling, reads} = trackSiblingReads()
+	const result = produce({item: {id: 1}, sibling}, draft => {
+		const item = draft.item
+		for (let i = 0; i < 20; i++) {
+			draft[i] = item
+			draft[i] = null
+		}
+	})
+
+	expect(reads()).toBe(0)
+	expect(result[19]).toBeNull()
+	expect(result.item.id).toBe(1)
+})
+
+test("moving a drafted array element does not inspect unrelated elements", () => {
+	const {produce} = new Immer({autoFreeze: false})
+	const {sibling, reads} = trackSiblingReads()
+	const result = produce([{id: 1}, sibling, null], draft => {
+		const item = draft[0]
+		item.id++
+		draft[2] = item
+		draft[0] = null
+	})
+
+	expect(reads()).toBe(0)
+	expect(result[2].id).toBe(2)
+	expect(result[1]).toBe(sibling)
+})
+
 test("immer should have no dependencies", () => {
 	expect(require("../package.json").dependencies).toBeUndefined()
 })
@@ -3275,6 +3343,35 @@ function runBaseTest(
 			}
 		})
 
+		it("finalizes all drafts when another draft is referenced repeatedly in a new object", () => {
+			const res1 = produce({a: {x: 1}, b: {y: 2}, out: null}, d => {
+				d.a.x = 2
+				d.b.y = 3
+				d.out = {r1: d.a, r2: d.a, r3: d.a, nested: {b: d.b}}
+			})
+			expect(isDraft(res1.out.nested.b)).toBe(false)
+			expect(res1.out.nested.b).toEqual({y: 3})
+
+			const res2 = produce({a: {x: 1}, b: {y: 2}}, d => ({
+				r1: d.a,
+				r2: d.a,
+				r3: d.a,
+				nested: {b: d.b}
+			}))
+			expect(isDraft(res2.nested.b)).toBe(false)
+			expect(res2.nested.b).toEqual({y: 2})
+
+			// The repeated references are in a different new object than b.
+			const res3 = produce({a: {x: 1}, b: {y: 2}}, d => {
+				d.a.x = 2
+				d.b.y = 3
+				d.nested = {b: d.b}
+				d.out = {r1: d.a, r2: d.a, r3: d.a}
+			})
+			expect(isDraft(res3.nested.b)).toBe(false)
+			expect(res3.nested.b).toEqual({y: 3})
+		})
+
 		it("same optimization doesn't cause draft from nested producers to be unfinished", () => {
 			const base = {
 				y: 1,
@@ -3410,6 +3507,50 @@ function runBaseTest(
 			})
 			expect(next[0].nestedArray).toEqual(["a", "b"])
 			expect(next[1].nestedArray).toEqual(["a", "b"])
+		})
+
+		describe("keeps drafts nested in an inserted value after the array moves it", () => {
+			const cases = [
+				["unshift", s => s.unshift({id: 0}), [{id: 0}, {id: 1}, {id: 2}]],
+				["shift", s => s.shift(), [{id: 2}]],
+				["splice", s => s.splice(0, 1), [{id: 2}]],
+				["reverse", s => s.reverse(), [{id: 2}, {id: 1}]],
+				[
+					"sort",
+					s => s.sort((a, b) => (b.id ?? 9) - (a.id ?? 9)),
+					[{id: 2}, {id: 1}]
+				]
+			]
+			for (const [method, move, rest] of cases) {
+				it(`after push() then ${method}()`, () => {
+					const base = [{id: 1}, {id: 2}]
+					const [next, patches, inversePatches] = produceWithPatches(
+						base,
+						s => {
+							s.push({ref: s[1]})
+							move(s)
+						}
+					)
+					const inserted = next.find(item => "ref" in item)
+					expect(isDraft(inserted.ref)).toBe(false)
+					expect(inserted.ref).toBe(base[1])
+					expect(next.filter(item => !("ref" in item))).toEqual(rest)
+					expect(applyPatches(base, patches)).toEqual(next)
+					expect(applyPatches(next, inversePatches)).toEqual(base)
+				})
+			}
+
+			it("when the nested draft is modified", () => {
+				const base = {list: [{id: 1}]}
+				const next = produce(base, s => {
+					s.list.push({ref: s.list[0]})
+					s.list[0].id = 5
+					s.list.unshift({id: 0})
+				})
+				expect(isDraft(next.list[2].ref)).toBe(false)
+				expect(next).toEqual({list: [{id: 0}, {id: 5}, {ref: {id: 5}}]})
+				expect(next.list[2].ref).toBe(next.list[1])
+			})
 		})
 
 		it("supports assigning undefined to an existing property", () => {

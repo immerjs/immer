@@ -7,6 +7,8 @@ title: Pitfalls
 <div data-ea-publisher="immerjs" data-ea-type="image" className="horizontal bordered"></div>
 </center>
 
+For the full list of supported data types and features, see [What Immer supports](./supported-behavior.md).
+
 ### Performance tips
 
 For performance tips, see [Performance Tips](./performance.mdx#performance-tips).

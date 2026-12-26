@@ -25,6 +25,7 @@ module.exports = {
 			"performance",
 			"resources",
 			"faq",
+			"supported-behavior",
 			"pitfalls",
 			"built-with",
 			"support",

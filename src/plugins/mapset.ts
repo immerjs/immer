@@ -16,6 +16,9 @@ import {
 	ArchType,
 	each,
 	getValue,
+	getProxyDraft,
+	isSet,
+	is,
 	PluginMapSet,
 	handleCrossReference
 } from "../internal"
@@ -68,7 +71,7 @@ export function enableMapSet() {
 		set(key: any, value: any) {
 			const state: MapState = this[DRAFT_STATE]
 			assertUnrevoked(state)
-			if (!latest(state).has(key) || latest(state).get(key) !== value) {
+			if (!latest(state).has(key) || !is(latest(state).get(key), value)) {
 				prepareMapCopy(state)
 				markChanged(state)
 				state.assigned_!.set(key, true)
@@ -135,6 +138,28 @@ export function enableMapSet() {
 			prepareMapCopy(state)
 			state.copy_!.set(key, draft)
 			return draft
+		}
+
+		getOrInsert(key: any, value: any): any {
+			if (this.has(key)) {
+				return this.get(key)
+			}
+			this.set(key, value)
+			return value
+		}
+
+		getOrInsertComputed(key: any, callback: (key: any) => any): any {
+			assertUnrevoked(this[DRAFT_STATE])
+			if (typeof callback !== "function") {
+				throw new TypeError("getOrInsertComputed callback is not a function")
+			}
+			if (this.has(key)) {
+				return this.get(key)
+			}
+			const canonicalKey = Object.is(key, -0) ? 0 : key
+			const value = callback(canonicalKey)
+			this.set(canonicalKey, value)
+			return value
 		}
 
 		keys(): IterableIterator<any> {
@@ -285,9 +310,11 @@ export function enableMapSet() {
 			const state: SetState = this[DRAFT_STATE]
 			assertUnrevoked(state)
 			if (latest(state).size) {
-				prepareSetCopy(state)
+				// Keep an existing copy for live iterators, but don't draft entries
+				// just to discard them when clear() is the first operation.
+				if (state.copy_) state.copy_.clear()
+				else state.copy_ = new Set()
 				markChanged(state)
-				state.copy_!.clear()
 			}
 		}
 
@@ -322,6 +349,43 @@ export function enableMapSet() {
 			}
 		}
 	}
+
+	// The native composition methods can't see the values of a DraftSet. Run them on
+	// plain Sets of original objects, so that an object matches its own draft, and
+	// swap the drafts back in afterwards.
+	for (const name of [
+		"union",
+		"intersection",
+		"difference",
+		"symmetricDifference",
+		"isSubsetOf",
+		"isSupersetOf",
+		"isDisjointFrom"
+	]) {
+		const method = (Set.prototype as any)[name]
+		if (method)
+			(DraftSet.prototype as any)[name] = function (other: any) {
+				const values = new Map()
+				const toOriginals = (source: any) =>
+					new Set(
+						Array.from(source.keys(), value => {
+							let original: any = value
+							let state
+							// In a nested producer, the base of a draft can be a draft too
+							while ((state = getProxyDraft(original))) original = state.base_
+							values.set(original, value)
+							return original
+						})
+					)
+				// Leave invalid arguments to the native method, which throws
+				if (other.size >= 0) other = toOriginals(other)
+				const result = method.call(toOriginals(this), other)
+				return isSet(result)
+					? new Set(Array.from(result, value => values.get(value)))
+					: result
+			}
+	}
+
 	function proxySet_<T extends AnySet>(
 		target: T,
 		parent?: ImmerState

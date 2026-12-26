@@ -28,9 +28,13 @@ const separateInstancePlugin = {
 }
 
 export default {
-	input: "immutability-benchmarks.mjs",
+	input: {
+		"immutability-benchmarks": "immutability-benchmarks.mjs",
+		"rtk-benchmarks": "rtk-benchmarks.mjs"
+	},
 	output: {
-		file: "dist/immutability-benchmarks.js",
+		dir: "dist",
+		entryFileNames: "[name].js",
 		sourcemap: true
 	},
 	platform: "node",
