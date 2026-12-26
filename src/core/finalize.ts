@@ -199,19 +199,15 @@ export function updateDraftInParent(
 	parent: ImmerState,
 	draftValue: any,
 	finalizedValue: any,
-	originalKey?: string | number | symbol
+	originalKey: ImmerState["key_"]
 ): void {
 	const parentCopy = latest(parent)
 	const parentType = parent.type_
 
-	// Fast path: Check if draft is still at original key
-	if (originalKey !== undefined) {
-		const currentValue = get(parentCopy, originalKey, parentType)
-		if (currentValue === draftValue) {
-			// Still at original location, just update it
-			set(parentCopy, originalKey, finalizedValue, parentType)
-			return
-		}
+	// Every child has a key, including Map entries keyed by undefined.
+	if (get(parentCopy, originalKey!, parentType) === draftValue) {
+		set(parentCopy, originalKey!, finalizedValue, parentType)
+		return
 	}
 
 	// With many drafts, one key map is cheaper than many indexOf scans.
@@ -302,7 +298,7 @@ function finalizeDrafts(
 		mapSetPlugin?.fixSetContents(state)
 		const parent = state.parent_
 		// A parent without a copy is unmodified and keeps its base value
-		if (parent?.copy_ && state.key_ !== undefined) {
+		if (parent?.copy_) {
 			updateDraftInParent(
 				parent,
 				state.draft_,
@@ -319,7 +315,7 @@ function finalizeDrafts(
 	const {patchPlugin_} = rootScope
 	for (let i = drafts.length - 1; i >= 0; i--) {
 		const state = drafts[i]
-		if (state.parent_ && state.key_ !== undefined) {
+		if (state.parent_) {
 			generatePatchesAndFinalize(state, rootScope)
 		} else if (state.modified_ && patchPlugin_) {
 			patchPlugin_.generatePatches_(state, [], rootScope)
