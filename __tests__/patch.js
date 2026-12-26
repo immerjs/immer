@@ -1979,6 +1979,34 @@ describe("modifying a draft that is also referenced from a new object", () => {
 	)
 
 	describe("nested produce scopes", () => {
+		test("can undo a nested replacement after the outer draft is revoked", () => {
+			let inverse
+			const next = produce({item: {count: 1}}, draft => {
+				draft.item.count++
+				const [item, , undo] = produceWithPatches(draft.item, () => ({
+					count: 0
+				}))
+				inverse = undo
+				draft.item = item
+			})
+
+			expect(next.item).toEqual({count: 0})
+			expect(applyPatches(next.item, inverse)).toEqual({count: 2})
+		})
+
+		test("can replay a nested replacement that returns a child draft", () => {
+			const base = {item: {count: 1}}
+			let patches
+			const next = produce(base, draft => {
+				const [item, forward] = produceWithPatches(draft, inner => inner.item)
+				patches = forward
+				return item
+			})
+
+			expect(next).toEqual({count: 1})
+			expect(applyPatches(base, patches)).toEqual(next)
+		})
+
 		test("produceWithPatches inside produceWithPatches", () => {
 			const base = {a: {x: 1}}
 			let innerPatches, innerInverse

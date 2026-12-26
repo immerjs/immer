@@ -19,6 +19,7 @@ import {
 	ArchType,
 	die,
 	isDraft,
+	current,
 	isDraftable,
 	NOTHING,
 	errors,
@@ -338,6 +339,8 @@ export function enablePatches() {
 		scope: ImmerScope
 	): void {
 		const {patches_, inversePatches_} = scope
+		// Either value can be a draft that the outer producer will revoke.
+		if (isDraft(replacement)) replacement = current(replacement)
 		patches_!.push({
 			op: REPLACE,
 			path: [],
@@ -346,7 +349,7 @@ export function enablePatches() {
 		inversePatches_!.push({
 			op: REPLACE,
 			path: [],
-			value: baseValue
+			value: isDraft(baseValue) ? current(baseValue) : baseValue
 		})
 	}
 
