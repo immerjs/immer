@@ -511,6 +511,25 @@ function runBaseTest(name, autoFreeze, useListener) {
 			)
 		})
 
+		it("keeps the same Map when setting the original value after reading it", () => {
+			const item = {count: 1}
+			const base = new Map([["a", item]])
+			const next = produce(base, draft => {
+				expect(draft.get("a").count).toBe(1)
+				draft.set("a", item)
+			})
+			expect(next).toBe(base)
+		})
+
+		it("restores the original Map value after editing its draft", () => {
+			const item = {count: 1}
+			const next = produce(new Map([["a", item]]), draft => {
+				draft.get("a").count++
+				draft.set("a", item)
+			})
+			expect(next.get("a")).toBe(item)
+		})
+
 		it("keeps the same Map when NaN is replaced by NaN", () => {
 			const base = {map: new Map([["a", NaN]])}
 			expect(

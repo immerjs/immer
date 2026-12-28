@@ -71,7 +71,13 @@ export function enableMapSet() {
 		set(key: any, value: any) {
 			const state: MapState = this[DRAFT_STATE]
 			assertUnrevoked(state)
-			if (!latest(state).has(key) || !is(latest(state).get(key), value)) {
+			const source = latest(state)
+			// A read can replace an entry with its draft before the Map changes.
+			if (
+				!source.has(key) ||
+				(!is(source.get(key), value) &&
+					(state.modified_ || !is(state.base_.get(key), value)))
+			) {
 				prepareMapCopy(state)
 				markChanged(state)
 				state.assigned_!.set(key, true)
