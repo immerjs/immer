@@ -1,4 +1,4 @@
-import {Immer, enableMapSet, isDraft} from "../src/immer"
+import {Immer, enableMapSet, freeze, isDraft} from "../src/immer"
 
 enableMapSet()
 
@@ -35,3 +35,43 @@ describe.each([false, true])("returned Sets with autoFreeze=%s", autoFreeze => {
 		}
 	)
 })
+
+describe.each([false, true])(
+	"nested Set producer, autoFreeze=%s",
+	autoFreeze => {
+		const immer = new Immer({autoFreeze})
+
+		test.each([false, true])(
+			"updates members after merging the inner result, frozen=%s",
+			frozen => {
+				const makeBase = () => ({
+					items: new Set([
+						{id: 1, done: false},
+						{id: 2, done: false}
+					])
+				})
+				const base = frozen ? freeze(makeBase(), true) : makeBase()
+				const expectedBase = makeBase()
+
+				const result = immer.produce(base, draft => {
+					draft.items = immer.produce(draft.items, items => {
+						for (const item of items) {
+							if (item.id === 1) item.done = true
+						}
+					})
+					for (const item of draft.items) {
+						if (item.id === 2) item.done = true
+					}
+				})
+
+				expect([...result.items]).toEqual([
+					{id: 1, done: true},
+					{id: 2, done: true}
+				])
+				expect(result.items.size).toBe(2)
+				expect([...result.items].some(isDraft)).toBe(false)
+				expect(base).toEqual(expectedBase)
+			}
+		)
+	}
+)

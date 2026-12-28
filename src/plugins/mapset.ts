@@ -15,7 +15,7 @@ import {
 	die,
 	ArchType,
 	each,
-	getValue,
+	getFinalValue,
 	getProxyDraft,
 	isSet,
 	is,
@@ -30,9 +30,8 @@ import {
 // while keeping the runtime feature detect accurate. (#1273)
 const _globalIterator = (globalThis as any).Iterator as
 	| undefined
-	| { from: <T>(iterable: Iterator<T>) => IterableIterator<T> }
-const hasIteratorFrom =
-	typeof _globalIterator?.from === "function"
+	| {from: <T>(iterable: Iterator<T>) => IterableIterator<T>}
+const hasIteratorFrom = typeof _globalIterator?.from === "function"
 
 export function enableMapSet() {
 	class DraftMap extends Map {
@@ -422,7 +421,11 @@ export function enableMapSet() {
 			const copy = new Set(target.copy_)
 			target.copy_.clear()
 			copy.forEach(value => {
-				target.copy_!.add(getValue(value))
+				const state = getProxyDraft(value)
+				// Keep drafts owned by an outer producer for it to finalize.
+				target.copy_!.add(
+					state && state.scope_ === target.scope_ ? getFinalValue(state) : value
+				)
 			})
 		}
 	}
