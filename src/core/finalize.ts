@@ -204,6 +204,11 @@ export function updateDraftInParent(
 	const parentCopy = latest(parent)
 	const parentType = parent.type_
 
+	// `fixSetContents` replaces the drafts in a Set. A Set has no keys to look up:
+	// `originalKey` is the member itself, and reading it as a property would
+	// convert that object to a string.
+	if (parentType === ArchType.Set) return
+
 	// Fast path: Check if draft is still at original key
 	if (originalKey !== undefined) {
 		const currentValue = get(parentCopy, originalKey, parentType)
