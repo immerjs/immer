@@ -366,12 +366,23 @@ export function enablePatches() {
 					p = "" + p
 				}
 
-				// See #738, avoid prototype pollution
+				// See #738, avoid prototype pollution. A plain object can
+				// have its own nested "constructor" or "__proto__" data
+				// property, and produceWithPatches can generate a path
+				// through it; only reject traversal that would reach
+				// inherited or non-plain values.
 				if (
 					(parentType === ArchType.Object || parentType === ArchType.Array) &&
 					(p === "__proto__" || p === CONSTRUCTOR)
-				)
-					die(errorOffset + 3)
+				) {
+					const ownValue = has(base, p) ? get(base, p) : undefined
+					if (
+						!ownValue ||
+						ownValue === Object.prototype ||
+						!isDraftable(ownValue)
+					)
+						die(errorOffset + 3)
+				}
 				if (isFunction(base) && p === PROTOTYPE) die(errorOffset + 3)
 				base = get(base, p)
 				if (base === null || !isObjectish(base))
