@@ -2097,3 +2097,37 @@ describe("modifying a draft that is also referenced from a new object", () => {
 		})
 	})
 })
+
+describe("patches through own reserved keys", () => {
+	test.each(["constructor", "__proto__"])(
+		"replays generated patches through an own %s property",
+		key => {
+			const base = JSON.parse(`{"${key}":{"x":1}}`)
+			const [next, patches, inversePatches] = produceWithPatches(
+				base,
+				draft => {
+					draft[key].x = 2
+				}
+			)
+			expect(patches).toEqual([
+				{op: "replace", path: [key, "x"], value: 2}
+			])
+			expect(applyPatches(base, patches)).toEqual(next)
+			expect(applyPatches(next, inversePatches)).toEqual(base)
+			expect({}.x).toBeUndefined()
+		}
+	)
+
+	test("still rejects reserved paths without an own plain-data property", () => {
+		expect(() =>
+			applyPatches({}, [{op: "replace", path: ["__proto__", "x"], value: 2}])
+		).toThrow()
+		expect(() =>
+			applyPatches({}, [
+				{op: "replace", path: ["constructor", "prototype", "x"], value: 2}
+			])
+		).toThrow()
+		expect({}.x).toBeUndefined()
+	})
+})
+
