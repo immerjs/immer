@@ -8,6 +8,7 @@ import {
 	ProxyObjectState,
 	PatchPath,
 	get,
+	is,
 	each,
 	has,
 	getArchtype,
@@ -268,7 +269,11 @@ export function enablePatches() {
 			const origValue = get(base_, key, type_)
 			const value = get(copy_!, key, type_)
 			const op = !assignedValue ? REMOVE : has(base_, key) ? REPLACE : ADD
-			if (origValue === value && op === REPLACE) return
+			if (
+				op === REPLACE &&
+				(type_ === ArchType.Map ? is(origValue, value) : origValue === value)
+			)
+				return
 			const path = basePath.concat([key])
 			patches.push(
 				op === REMOVE

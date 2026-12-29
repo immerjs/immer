@@ -405,6 +405,17 @@ runPatchTests(
 	]
 )
 
+test("patches replay and undo a change from 0 to -0 in a Map", () => {
+	const base = new Map([["x", 0]])
+	const [next, patches, inverse] = produceWithPatches(base, draft => {
+		draft.set("x", -0)
+	})
+
+	expect(next.get("x")).toBe(-0)
+	expect(applyPatches(base, patches).get("x")).toBe(-0)
+	expect(applyPatches(next, inverse).get("x")).toBe(0)
+})
+
 runPatchTests(
 	"delete 1",
 	{x: {y: 4}},
