@@ -417,13 +417,31 @@ export function enableMapSet() {
 
 	function fixSetContents(target: ImmerState) {
 		// For sets we clone before iterating, otherwise we can get in endless loop due to modifying during iteration, see #628
-		// To preserve insertion order in all cases we then clear the set
+		// To preserve insertion order, the values from the first draft on are removed and added again
 		if (target.type_ === ArchType.Set && target.copy_) {
-			const copy = new Set(target.copy_)
-			target.copy_.clear()
-			copy.forEach(value => {
-				target.copy_!.add(getValue(value))
-			})
+			const set = target.copy_
+			let firstDraft = 0
+			for (const value of set) {
+				if (getProxyDraft(value)) break
+				firstDraft++
+			}
+			if (firstDraft === set.size) return
+			if (firstDraft === 0) {
+				const copy = new Set(set)
+				set.clear()
+				copy.forEach(value => {
+					set.add(getValue(value))
+				})
+				return
+			}
+			// The values before the first draft are final and keep their place
+			const rest: any[] = []
+			let index = 0
+			for (const value of set) {
+				if (index++ >= firstDraft) rest.push(value)
+			}
+			rest.forEach(value => set.delete(value))
+			rest.forEach(value => set.add(getValue(value)))
 		}
 	}
 
