@@ -142,6 +142,28 @@ runPatchTests.skip = function (
 	)
 }
 
+test("signed zero changes on objects and arrays are kept and replayed", () => {
+	const base = {x: 0, list: [0]}
+	const [next, patches, inverse] = produceWithPatches(base, draft => {
+		draft.x = -0
+		draft.list[0] = -0
+	})
+
+	expect(next.x).toBe(-0)
+	expect(next.list[0]).toBe(-0)
+	const replayed = applyPatches(base, patches)
+	expect(replayed.x).toBe(-0)
+	expect(replayed.list[0]).toBe(-0)
+	const undone = applyPatches(next, inverse)
+	expect(undone.x).toBe(0)
+	expect(undone.list[0]).toBe(0)
+
+	const back = produce(next, draft => {
+		draft.x = 0
+	})
+	expect(back.x).toBe(0)
+})
+
 describe("applyPatches", () => {
 	it("mutates the base state when it is a draft", () => {
 		produce({a: 1}, draft => {
