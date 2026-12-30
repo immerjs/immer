@@ -8,6 +8,7 @@ import {
 	ProxyObjectState,
 	PatchPath,
 	get,
+	is,
 	each,
 	has,
 	getArchtype,
@@ -200,7 +201,7 @@ export function enablePatches() {
 		const pushReplace = (i: number) => {
 			const copiedItem = copy_[i]
 			const baseItem = base_[i]
-			if (copiedItem === baseItem) return
+			if (is(copiedItem, baseItem)) return
 			const childState = copiedItem?.[DRAFT_STATE]
 			if (childState && childState.modified_) {
 				// Skip - let the child generate its own patches
@@ -268,7 +269,7 @@ export function enablePatches() {
 			const origValue = get(base_, key, type_)
 			const value = get(copy_!, key, type_)
 			const op = !assignedValue ? REMOVE : has(base_, key) ? REPLACE : ADD
-			if (origValue === value && op === REPLACE) return
+			if (is(origValue, value) && op === REPLACE) return
 			const path = basePath.concat([key])
 			patches.push(
 				op === REMOVE
