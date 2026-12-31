@@ -1385,6 +1385,21 @@ describe("#588", () => {
 	)
 })
 
+test.each([
+	["Date", new Date(0)],
+	["typed array", new Uint8Array([1, 2])]
+])("replay a root replacement with a %s", (_, value) => {
+	const base = {value}
+	const [next, patches, inverse] = produceWithPatches(
+		base,
+		draft => draft.value
+	)
+
+	const replayed = applyPatches(base, patches)
+	expect(replayed).toEqual(next)
+	expect(applyPatches(replayed, inverse)).toEqual(base)
+})
+
 test("#676 patching Date objects", () => {
 	class Test {
 		constructor() {
