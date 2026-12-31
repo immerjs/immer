@@ -283,8 +283,13 @@ export function enableMapSet() {
 			if (!this.has(value)) {
 				prepareSetCopy(state)
 				markChanged(state)
-				state.copy_!.add(value)
-				handleCrossReference(state, value, value)
+				if (state.base_.has(value)) {
+					// A removed draft may have edits that adding the original discards.
+					addSetBaseEntry(state, value)
+				} else {
+					state.copy_!.add(value)
+					handleCrossReference(state, value, value)
+				}
 			}
 			return this
 		}
@@ -395,19 +400,23 @@ export function enableMapSet() {
 		return [set as any, set[DRAFT_STATE]]
 	}
 
+	function addSetBaseEntry(state: SetState, value: any) {
+		if (isDraftable(value)) {
+			// Use the insertion index as the key. Treating the member itself as a
+			// property key during finalization can coerce it to a string.
+			const draft = createProxy(state.scope_, value, state, state.copy_!.size)
+			state.drafts_.set(value, draft)
+			state.copy_!.add(draft)
+		} else {
+			state.copy_!.add(value)
+		}
+	}
+
 	function prepareSetCopy(state: SetState) {
 		if (!state.copy_) {
 			// create drafts for all entries to preserve insertion order
 			state.copy_ = new Set()
-			state.base_.forEach(value => {
-				if (isDraftable(value)) {
-					const draft = createProxy(state.scope_, value, state, value)
-					state.drafts_.set(value, draft)
-					state.copy_!.add(draft)
-				} else {
-					state.copy_!.add(value)
-				}
-			})
+			state.base_.forEach(value => addSetBaseEntry(state, value))
 		}
 	}
 
