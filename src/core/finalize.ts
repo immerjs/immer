@@ -109,6 +109,17 @@ function freezeDraftCopies(scope: ImmerScope) {
 	for (let i = drafts.length - 1; i >= 0; i--) {
 		const state = drafts[i]
 		const {copy_} = state
+		// Skip drafts detached from the produced state: their parent no
+		// longer references them, so freezing them would freeze values
+		// that never end up in the result.
+		if (state.parent_ && state.parent_.copy_) {
+			const __pc = state.parent_.copy_
+			let __present
+			if (__pc instanceof Map) __present = __pc.get(state.key_) === copy_
+			else if (__pc instanceof Set) __present = __pc.has(copy_ as any)
+			else __present = __pc[state.key_ as any] === copy_
+			if (!__present) continue
+		}
 		if (!state.modified_ || !copy_ || isFrozen(copy_)) continue
 		if (!isFrozen(state.base_) || state.type_ === ArchType.Set) {
 			freeze(copy_, true)
@@ -374,6 +385,18 @@ export function handleCrossReference(
 	} else if (isDraftable(value)) {
 		// Handle non-draft objects that might contain drafts
 		target.callbacks_.push(function nestedDraftCleanup() {
+			// Skip detached drafts: if this draft's parent no longer
+			// references it, its values never end up in the result.
+			if (target.parent_ && target.parent_.copy_) {
+				const __tpc = target.parent_.copy_
+				let __tpresent
+				if (__tpc instanceof Map)
+					__tpresent = __tpc.get(target.key_) === target.copy_
+				else if (__tpc instanceof Set)
+					__tpresent = __tpc.has(target.copy_ as any)
+				else __tpresent = __tpc[target.key_ as any] === target.copy_
+				if (!__tpresent) return
+			}
 			const targetCopy = latest(target)
 
 			// For Sets, check if value is still in the set
