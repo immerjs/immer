@@ -220,13 +220,13 @@ export class Immer implements ProducersFns {
 				break
 			}
 		}
-		// If there was a patch that replaced the entire state, start from the
-		// patch after that.
+		const applyPatchesImpl = getPlugin(PluginPatches).applyPatches_
 		if (i > -1) {
+			// A final replacement can be a value like a Date that cannot be drafted.
+			if (i === patches.length - 1 && !isDraftable(base)) return base
 			patches = patches.slice(i + 1)
 		}
 
-		const applyPatchesImpl = getPlugin(PluginPatches).applyPatches_
 		if (isDraft(base)) {
 			// N.B: never hits if some patch a replacement, patches are never drafts
 			return applyPatchesImpl(base, patches)
