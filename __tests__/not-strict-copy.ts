@@ -72,6 +72,43 @@ describe.each([true, false, "class_only" as const])(
 			// updated, it is still a getter
 			expect(copy.baz).toBe("fluffbaz")
 		})
+
+		test.each([true, false])(
+			"nested producers keep the base unchanged, mode: " +
+				strictMode +
+				", autoFreeze: %s",
+			autoFreeze => {
+				const immer = new Immer({
+					autoFreeze,
+					useStrictShallowCopy: strictMode
+				})
+				class User {
+					[immerable] = true
+					name = "a"
+					address = {city: "x"}
+				}
+				const makeBase = () => ({
+					plain: {name: "a", address: {city: "x"}},
+					instance: new User()
+				})
+				const base = makeBase()
+
+				const next = immer.produce(base, draft => {
+					for (const key of ["plain", "instance"] as const) {
+						draft[key] = immer.produce(draft[key], user => {
+							user.name = "b"
+						})
+						draft[key].address.city = "y"
+					}
+				})
+
+				expect(base).toEqual(makeBase())
+				for (const user of [next.plain, next.instance]) {
+					expect(user.name).toBe("b")
+					expect(user.address).toEqual({city: "y"})
+				}
+			}
+		)
 	}
 )
 

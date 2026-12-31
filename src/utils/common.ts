@@ -254,6 +254,7 @@ export function shallowCopy(
 		// which is much faster than building and applying a descriptor map.
 		const proto = getPrototypeOf(base)
 		const isSafeProto = proto === O[PROTOTYPE] || proto === null
+		const baseIsDraft = isDraft(base)
 		const keys = Reflect.ownKeys(base)
 		const copy: any = proto === O[PROTOTYPE] ? {} : O.create(proto)
 		for (let i = 0; i < keys.length; i++) {
@@ -263,7 +264,12 @@ export function shallowCopy(
 			// like object.assign, we will read any _own_, get/set accessors. This helps in dealing
 			// with libraries that trap values, like mobx or vue
 			// unlike object.assign, non-enumerables will be copied as well
-			if (desc.get || desc.set) {
+			// A draft's descriptors hold undrafted base values, so read those as well
+			if (
+				desc.get ||
+				desc.set ||
+				(baseIsDraft && desc[ENUMERABLE] && typeof key === "string")
+			) {
 				O.defineProperty(copy, key, {
 					[CONFIGURABLE]: true,
 					[WRITABLE]: true, // could live with !!desc.set as well here...
