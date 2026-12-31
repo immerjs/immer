@@ -366,13 +366,21 @@ export function enablePatches() {
 					p = "" + p
 				}
 
-				// See #738, avoid prototype pollution
+				// See #738, avoid prototype pollution. Only block traversal into
+				// inherited (or absent) reserved keys; own properties named
+				// constructor/__proto__ (e.g. from JSON.parse) are allowed.
 				if (
 					(parentType === ArchType.Object || parentType === ArchType.Array) &&
-					(p === "__proto__" || p === CONSTRUCTOR)
+					(p === "__proto__" || p === CONSTRUCTOR) &&
+					!Object.prototype.hasOwnProperty.call(base, p)
 				)
 					die(errorOffset + 3)
-				if (isFunction(base) && p === PROTOTYPE) die(errorOffset + 3)
+				if (
+					isFunction(base) &&
+					p === PROTOTYPE &&
+					!Object.prototype.hasOwnProperty.call(base, p)
+				)
+					die(errorOffset + 3)
 				base = get(base, p)
 				if (base === null || !isObjectish(base))
 					die(errorOffset + 2, path.join("/"))
