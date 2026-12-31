@@ -361,3 +361,17 @@ function runTests(name) {
 		})
 	})
 }
+
+describe("discarded draft does not freeze external objects", () => {
+	test("external payload stays mutable when its parent is deleted", () => {
+		const payload = {value: 1}
+		const next = produce({child: {}}, draft => {
+			draft.child.payload = payload
+			delete draft.child
+		})
+		expect(next).toEqual({})
+		expect(Object.isFrozen(payload)).toBe(false)
+		payload.value = 2
+		expect(payload.value).toBe(2)
+	})
+})
