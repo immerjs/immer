@@ -271,10 +271,7 @@ export function enableMapSet() {
 			if (!state.copy_) {
 				return state.base_.has(value)
 			}
-			if (state.copy_.has(value)) return true
-			if (state.drafts_.has(value) && state.copy_.has(state.drafts_.get(value)))
-				return true
-			return false
+			return state.copy_.has(value) || findSetDraft(state, value) !== undefined
 		}
 
 		add(value: any): any {
@@ -283,8 +280,24 @@ export function enableMapSet() {
 			if (!this.has(value)) {
 				prepareSetCopy(state)
 				markChanged(state)
-				state.copy_!.add(value)
-				handleCrossReference(state, value, value)
+				if (state.base_.has(value)) {
+					// A removed draft may have edits that adding the original discards.
+					addSetBaseEntry(state, value)
+				} else {
+					const entry = state.drafts_.size ? getProxyDraft(value) : null
+					if (
+						entry?.parent_ === state &&
+						state.drafts_.get(entry.base_) !== value
+					) {
+						// Prefer the fresh draft for original lookups while it is
+						// present. A saved draft can be restored before it is removed.
+						const restored = (state.restoredDrafts_ ??= new Map())
+						if (!restored.has(entry.base_)) restored.set(entry.base_, new Set())
+						restored.get(entry.base_)!.add(value)
+					}
+					state.copy_!.add(value)
+					handleCrossReference(state, value, value)
+				}
 			}
 			return this
 		}
@@ -298,12 +311,9 @@ export function enableMapSet() {
 			assertUnrevoked(state)
 			prepareSetCopy(state)
 			markChanged(state)
-			return (
-				state.copy_!.delete(value) ||
-				(state.drafts_.has(value)
-					? state.copy_!.delete(state.drafts_.get(value))
-					: /* istanbul ignore next */ false)
-			)
+			if (state.copy_!.delete(value)) return true
+			const draft = findSetDraft(state, value)
+			return draft !== undefined && state.copy_!.delete(draft)
 		}
 
 		clear() {
@@ -395,19 +405,36 @@ export function enableMapSet() {
 		return [set as any, set[DRAFT_STATE]]
 	}
 
+	function findSetDraft(state: SetState, value: any) {
+		const draft = state.drafts_.get(value)
+		if (draft === undefined || state.copy_!.has(draft)) return draft
+		const restored = state.restoredDrafts_?.get(value)
+		if (restored) {
+			for (const entry of restored) {
+				if (state.copy_!.has(entry)) return entry
+				// Re-adding this draft registers it again. Avoid rescanning removed drafts.
+				restored.delete(entry)
+			}
+		}
+	}
+
+	function addSetBaseEntry(state: SetState, value: any) {
+		if (isDraftable(value)) {
+			// Use the insertion index as the key. Treating the member itself as a
+			// property key during finalization can coerce it to a string.
+			const draft = createProxy(state.scope_, value, state, state.copy_!.size)
+			state.drafts_.set(value, draft)
+			state.copy_!.add(draft)
+		} else {
+			state.copy_!.add(value)
+		}
+	}
+
 	function prepareSetCopy(state: SetState) {
 		if (!state.copy_) {
 			// create drafts for all entries to preserve insertion order
 			state.copy_ = new Set()
-			state.base_.forEach(value => {
-				if (isDraftable(value)) {
-					const draft = createProxy(state.scope_, value, state, value)
-					state.drafts_.set(value, draft)
-					state.copy_!.add(draft)
-				} else {
-					state.copy_!.add(value)
-				}
-			})
+			state.base_.forEach(value => addSetBaseEntry(state, value))
 		}
 	}
 

@@ -2,6 +2,8 @@
 import {vi} from "vitest"
 import {
 	Immer,
+	applyPatches,
+	current,
 	nothing,
 	original,
 	isDraft,
@@ -527,6 +529,80 @@ function runBaseTest(name, autoFreeze, useListener) {
 	})
 
 	describe("set issues " + name, () => {
+		test.each(["delete", "clear"])(
+			"edits to a Set entry added back after %s leave the base unchanged",
+			remove => {
+				const base = new Set([{done: false}])
+				const next = produce(base, draft => {
+					const [item] = current(draft)
+					if (remove === "delete") draft.delete(item)
+					else draft.clear()
+					draft.add(item)
+					expect(draft.has(item)).toBe(true)
+					for (const entry of draft) entry.done = true
+					expect(item.done).toBe(false)
+				})
+
+				expect([...base]).toEqual([{done: false}])
+				expect([...next]).toEqual([{done: true}])
+			}
+		)
+
+		test.each(["before", "after"])(
+			"restoring a saved Set draft %s removing its replacement keeps original lookup",
+			when => {
+				const item = {count: 0}
+				const next = produce(new Set([item]), draft => {
+					const [saved] = draft
+					saved.count++
+					draft.clear()
+					draft.add(item)
+					expect(draft.has(saved)).toBe(false)
+					if (when === "before") draft.add(saved)
+					expect(draft.delete(item)).toBe(true)
+					if (when === "after") draft.add(saved)
+					expect(draft.has(item)).toBe(true)
+					draft.add(item)
+					expect([...draft]).toEqual([saved])
+					expect(draft.delete(item)).toBe(true)
+					expect(draft.has(item)).toBe(false)
+					draft.add(saved)
+					expect(draft.delete(item)).toBe(true)
+				})
+
+				expect(next.size).toBe(0)
+				expect(item.count).toBe(0)
+			}
+		)
+
+		test("adding the original Set entry back discards its previous edits", () => {
+			const base = new Set([{count: 0}])
+			const next = produce(base, draft => {
+				const [item] = original(draft)
+				for (const entry of draft) entry.count = 10
+				draft.delete(item)
+				draft.add(item)
+				for (const entry of draft) entry.count++
+			})
+
+			expect([...base]).toEqual([{count: 0}])
+			expect([...next]).toEqual([{count: 1}])
+		})
+
+		test("replays edits to a re-added Set entry without a prototype", () => {
+			const item = Object.assign(Object.create(null), {done: false})
+			const base = new Set([item])
+			const [next, patches] = produceWithPatches(base, draft => {
+				draft.clear()
+				draft.add(item)
+				for (const entry of draft) entry.done = true
+			})
+
+			expect(item.done).toBe(false)
+			expect([...next]).toEqual([{done: true}])
+			expect(applyPatches(base, patches)).toEqual(next)
+		})
+
 		test("#819.A - maintains order when adding", () => {
 			const objs = [
 				"a",
