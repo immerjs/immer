@@ -91,6 +91,7 @@ export interface SetState extends ImmerBaseState {
 	copy_: AnySet | undefined
 	base_: AnySet
 	drafts_: Map<any, Drafted> // maps the original value to the draft value in the new set
+	restoredDrafts_?: Map<any, Set<Drafted>>
 	revoked_: boolean
 	draft_: Drafted<AnySet, SetState>
 }

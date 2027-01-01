@@ -548,6 +548,33 @@ function runBaseTest(name, autoFreeze, useListener) {
 			}
 		)
 
+		test.each(["before", "after"])(
+			"restoring a saved Set draft %s removing its replacement keeps original lookup",
+			when => {
+				const item = {count: 0}
+				const next = produce(new Set([item]), draft => {
+					const [saved] = draft
+					saved.count++
+					draft.clear()
+					draft.add(item)
+					expect(draft.has(saved)).toBe(false)
+					if (when === "before") draft.add(saved)
+					expect(draft.delete(item)).toBe(true)
+					if (when === "after") draft.add(saved)
+					expect(draft.has(item)).toBe(true)
+					draft.add(item)
+					expect([...draft]).toEqual([saved])
+					expect(draft.delete(item)).toBe(true)
+					expect(draft.has(item)).toBe(false)
+					draft.add(saved)
+					expect(draft.delete(item)).toBe(true)
+				})
+
+				expect(next.size).toBe(0)
+				expect(item.count).toBe(0)
+			}
+		)
+
 		test("adding the original Set entry back discards its previous edits", () => {
 			const base = new Set([{count: 0}])
 			const next = produce(base, draft => {
