@@ -89,6 +89,19 @@ describe("deeply nested values", () => {
 		expect(leaf(result).value).toBe(1)
 	})
 
+	it("replays a patch that inserts a deeply nested value", () => {
+		const [result, patches, inverse] = produceWithPatches({}, draft => {
+			draft.payload = new Map([["items", new Set([deepObject(DEPTH), 1])]])
+		})
+		const replayed = applyPatches({}, patches)
+		const [tree, last] = replayed.payload.get("items")
+		expect(last).toBe(1)
+		expect(leaf(tree).value).toBe(0)
+		const [original] = result.payload.get("items")
+		expect(leaf(tree)).not.toBe(leaf(original))
+		expect(applyPatches(replayed, inverse)).toEqual({})
+	})
+
 	it("handles a freeze call made from a getter during a deep freeze", () => {
 		const inner = deepObject(100)
 		const obj = {
