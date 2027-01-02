@@ -10,6 +10,7 @@ import {
 	ImmerState,
 	isDraftable,
 	isFrozen,
+	isPlainObject,
 	isSet,
 	ArchType,
 	isIndexKey
@@ -38,12 +39,17 @@ function currentImpl(value: any): any {
 		// Copy the draft's own copy rather than the proxy, so no traps run per key
 		const {copy_} = state
 		if (state.type_ === ArchType.Object) {
-			keys = strict ? Reflect.ownKeys(copy_) : Object.keys(copy_)
-			copy = shallowCopy(
-				copy_,
-				state.scope_.immer_.useStrictShallowCopy_,
-				isIndexKey(keys[0])
-			)
+			const {useStrictShallowCopy_} = state.scope_.immer_
+			const copyStrict =
+				useStrictShallowCopy_ === true ||
+				(useStrictShallowCopy_ === "class_only" && !isPlainObject(copy_))
+			keys = strict || copyStrict ? Reflect.ownKeys(copy_) : Object.keys(copy_)
+			copy = shallowCopy(copy_, useStrictShallowCopy_, isIndexKey(keys[0]))
+			if (!strict && !copyStrict) {
+				// Loose copies still include own enumerable symbol keys.
+				const symbols = Object.getOwnPropertySymbols(copy)
+				for (let i = 0; i < symbols.length; i++) keys.push(symbols[i])
+			}
 		} else {
 			copy = shallowCopy(
 				state.type_ === ArchType.Set ? value : copy_,
