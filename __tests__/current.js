@@ -33,6 +33,87 @@ function runTests(name) {
 			)
 		})
 
+		it("unwraps drafts under symbol keys in default mode", () => {
+			const sym = Symbol("s")
+			const readSym = Symbol("read")
+			const readChild = {y: 1}
+			const base = {a: 1, [sym]: {x: 1}, [readSym]: readChild}
+			let snapshot
+			const next = produce(base, draft => {
+				draft[sym].x = 2
+				void draft[readSym].y
+				snapshot = current(draft)
+				expect(isDraft(snapshot[sym])).toBe(false)
+				expect(isDraft(snapshot[readSym])).toBe(false)
+				expect(snapshot[sym]).toEqual({x: 2})
+				expect(snapshot[readSym]).toBe(readChild)
+				draft[sym].x = 3
+			})
+			expect(snapshot[sym]).toEqual({x: 2})
+			expect(next[sym]).toEqual({x: 3})
+			expect(base[sym]).toEqual({x: 1})
+		})
+
+		it("unwraps drafts under symbol and non-enumerable keys with strict shallow copy", () => {
+			const immer = new Immer({
+				useStrictShallowCopy: true,
+				useStrictIteration: false
+			})
+			const sym = Symbol("s")
+			const wrappedSym = Symbol("wrapped")
+			const base = {a: {x: 1}, [sym]: {x: 1}}
+			Object.defineProperty(base, "meta", {
+				value: {x: 1},
+				enumerable: false,
+				writable: true,
+				configurable: true
+			})
+			let snapshot
+			immer.produce(base, draft => {
+				draft[sym].x = 2
+				draft.meta.x = 2
+				draft.a.x = 2
+				draft[wrappedSym] = {inner: draft.a}
+				snapshot = current(draft)
+				expect(isDraft(snapshot[sym])).toBe(false)
+				expect(isDraft(snapshot.meta)).toBe(false)
+				expect(isDraft(snapshot[wrappedSym].inner)).toBe(false)
+				draft[sym].x = 3
+				draft.meta.x = 3
+				draft.a.x = 3
+			})
+			expect(snapshot[sym]).toEqual({x: 2})
+			expect(snapshot.meta).toEqual({x: 2})
+			expect(snapshot[wrappedSym].inner).toEqual({x: 2})
+			expect(base[sym]).toEqual({x: 1})
+			expect(base.meta).toEqual({x: 1})
+		})
+
+		it("unwraps drafts under symbol keys on class instances with class_only strict copy", () => {
+			class Box {
+				[immerable] = true
+				constructor(sym, val) {
+					this[sym] = val
+					this.a = 1
+				}
+			}
+			const immer = new Immer({
+				useStrictShallowCopy: "class_only",
+				useStrictIteration: false
+			})
+			const sym = Symbol("s")
+			const base = new Box(sym, {x: 1})
+			let snapshot
+			immer.produce(base, draft => {
+				draft[sym].x = 2
+				snapshot = current(draft)
+				expect(isDraft(snapshot[sym])).toBe(false)
+				draft[sym].x = 3
+			})
+			expect(snapshot[sym]).toEqual({x: 2})
+			expect(base[sym]).toEqual({x: 1})
+		})
+
 		it("can handle simple arrays", () => {
 			const base = [{x: 1}]
 			let c
