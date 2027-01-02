@@ -5,7 +5,11 @@ import {
 	markChanged,
 	prepareCopy,
 	handleCrossReference,
-	ProxyArrayState
+	ProxyArrayState,
+	is,
+	isDraft,
+	has,
+	DRAFT_STATE
 } from "../internal"
 
 /**
@@ -311,6 +315,47 @@ export function enableArrayMethods() {
 	}
 
 	/**
+	 * Whether replacing `deleteCount === inserted.length` elements at
+	 * `actualStart` with `inserted` would actually write a different value,
+	 * mirroring the proxy set trap's equality checks. `removed` holds the
+	 * current draft view of each replaced index, as returned by proxy reads.
+	 */
+	function spliceChangesValues(
+		state: ProxyArrayState,
+		actualStart: number,
+		inserted: any[],
+		removed: any[]
+	): boolean {
+		const source = latest(state)
+		for (let i = 0; i < inserted.length; i++) {
+			const value = inserted[i]
+			const current = removed[i]
+			// Same value (including NaN), except undefined over a hole: the
+			// set trap treats that as adding a property.
+			if (
+				is(value, current) &&
+				(value !== undefined || has(source, actualStart + i, state.type_))
+			) {
+				continue
+			}
+			// Once the draft is modified the set trap compares with === (plus
+			// the NaN case already covered above).
+			if (state.modified_ && value === current) continue
+			// Assigning a drafted element's base value back to its slot is
+			// ignored by the set trap while the draft is still unmodified.
+			if (
+				!state.modified_ &&
+				isDraft(current) &&
+				current[DRAFT_STATE].base_ === value
+			) {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+
+	/**
 	 * Handles splice().
 	 *
 	 * When the start and deleteCount arguments are already numbers, argument
@@ -364,6 +409,17 @@ export function enableArrayMethods() {
 		const removed: any[] = []
 		for (let i = actualStart; i < actualStart + deleteCount; i++) {
 			removed.push(state.draft_[i])
+		}
+
+		// Replacing a range with the values already there is a no-op: the proxy
+		// set trap ignores writes of an equal value. Skip the copy and change
+		// bookkeeping so structural sharing is preserved, matching the behavior
+		// without the plugin.
+		if (
+			deleteCount === inserted.length &&
+			!spliceChangesValues(state, actualStart, inserted, removed)
+		) {
+			return removed
 		}
 
 		prepareCopy(state)

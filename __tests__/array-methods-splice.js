@@ -101,6 +101,91 @@ for (const enabled of [false, true]) {
 				expect(next).toBe(base)
 			})
 
+			test("replacing a value with an equal one preserves structural sharing", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [1, 2, 3], untouched: {a: 1}}
+				const next = immer.produce(base, draft => {
+					expect(draft.items.splice(1, 1, 2)).toEqual([2])
+					expect(draft.items.splice(-1, 1, 3)).toEqual([3])
+				})
+				expect(next).toBe(base)
+				expect(next.items).toBe(base.items)
+				expect(next.untouched).toBe(base.untouched)
+			})
+
+			test("replacing NaN with NaN is a no-op", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [1, NaN, 3]}
+				const next = immer.produce(base, draft => {
+					expect(draft.items.splice(1, 1, NaN).length).toBe(1)
+				})
+				expect(next).toBe(base)
+			})
+
+			test("replacing an object with itself keeps references", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [{a: 1}, {a: 2}]}
+				const replacement = base.items[1]
+				const next = immer.produce(base, draft => {
+					const removed = draft.items.splice(1, 1, replacement)
+					expect(isDraft(removed[0])).toBe(true)
+					expect(toPlain(removed)).toEqual([{a: 2}])
+				})
+				expect(next).toBe(base)
+				expect(next.items).toBe(base.items)
+			})
+
+			test("replacing an element with its own draft keeps references", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [{a: 1}, {a: 2}]}
+				const next = immer.produce(base, draft => {
+					const item = draft.items[1]
+					const removed = draft.items.splice(1, 1, item)
+					expect(removed[0]).toBe(item)
+				})
+				expect(next).toBe(base)
+				expect(next.items).toBe(base.items)
+			})
+
+			test("replacement with one different value is a change", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [1, 2, 3]}
+				const next = immer.produce(base, draft => {
+					draft.items.splice(0, 2, 1, 9)
+				})
+				expect(next).toEqual({items: [1, 9, 3]})
+				expect(base).toEqual({items: [1, 2, 3]})
+			})
+
+			test("equal replacement after an earlier change adds no patches", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [1, 2, 3]}
+				const [next, patches, inverse] = immer.produceWithPatches(
+					base,
+					draft => {
+						draft.items[0] = 9
+						draft.items.splice(1, 1, 2)
+					}
+				)
+				expect(next).toEqual({items: [9, 2, 3]})
+				expect(patches).toEqual([{op: "replace", path: ["items", 0], value: 9}])
+				expect(inverse).toEqual([{op: "replace", path: ["items", 0], value: 1}])
+			})
+
+			test("equal replacement produces no patches", () => {
+				const immer = new Immer({autoFreeze})
+				const base = {items: [1, 2, 3]}
+				const [next, patches, inverse] = immer.produceWithPatches(
+					base,
+					draft => {
+						draft.items.splice(1, 1, 2)
+					}
+				)
+				expect(next).toBe(base)
+				expect(patches).toEqual([])
+				expect(inverse).toEqual([])
+			})
+
 			test("removed base elements are drafts and propagate mutations", () => {
 				const immer = new Immer({autoFreeze})
 				const base = {items: [{a: 1}, {a: 2}], done: []}
