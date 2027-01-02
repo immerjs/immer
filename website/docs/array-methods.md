@@ -27,7 +27,7 @@ This adds approximately **2KB** to your bundle size.
 
 ## Mutating Methods
 
-These methods modify the draft array in-place. `push()`, `unshift()`, `sort()`, and `reverse()` operate directly on its internal copy. `pop()` and `shift()` first draft only the removed element, then remove it from the internal copy. `splice()` uses the normal draft proxy throughout to preserve native argument coercion and return safe removed drafts; its performance therefore matches the standard proxy path.
+These methods modify the draft array in-place. `push()`, `unshift()`, `sort()`, and `reverse()` operate directly on its internal copy. `pop()` and `shift()` first draft only the removed element, then remove it from the internal copy. `splice()` drafts its removed elements, then operates directly on the internal copy when its `start` and `deleteCount` arguments are numbers; arguments that need coercion (strings, objects) take the normal draft proxy path so their `valueOf`/`toString` side effects are preserved.
 
 | Method      | Returns          | Description                           |
 | ----------- | ---------------- | ------------------------------------- |

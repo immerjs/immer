@@ -5,14 +5,19 @@ import {
 	markChanged,
 	prepareCopy,
 	handleCrossReference,
-	ProxyArrayState
+	ProxyArrayState,
+	is,
+	isDraft,
+	has,
+	DRAFT_STATE
 } from "../internal"
 
 /**
  * Methods that directly modify the array in place.
- * All except `splice` operate on the internal copy. `pop` and `shift`
- * first read their removed value through the normal proxy. `splice`
- * uses the normal proxy throughout to preserve native argument coercion.
+ * All operate on the internal copy. `pop` and `shift` first read their removed
+ * value through the normal proxy. `splice` runs on the copy when its start and
+ * deleteCount arguments are already numbers (no coercion to observe), and
+ * falls back to the normal proxy when an argument needs coercion.
  */
 type MutatingArrayMethod =
 	| "push"
@@ -68,7 +73,9 @@ export type ArrayOperationMethod = MutatingArrayMethod | NonMutatingArrayMethod
  *
  * **Mutating methods**:
  * Most operate directly on the copy; pop and shift first draft removed values.
- * splice uses the normal proxy to preserve removed drafts and argument coercion.
+ * splice drafts its removed values, then operates on the copy when its start
+ * and deleteCount arguments are numbers; arguments that need coercion take the
+ * normal proxy path.
  *
  * **Non-mutating methods** fall into categories:
  * - **Subset operations** (filter, slice, find, findLast): Return draft proxies - mutations track
@@ -284,6 +291,153 @@ export function enableArrayMethods() {
 	}
 
 	/**
+	 * Lets the native method operate on the draft proxy. Used for splice
+	 * arguments that need coercion: `valueOf`/`toString` can observe or mutate
+	 * the draft, which the proxy path preserves.
+	 */
+	function spliceThroughProxy(state: ProxyArrayState, args: any[]) {
+		const previousOperation = state.operationMethod
+		state.operationMethod = undefined
+		try {
+			return Reflect.apply(Array.prototype.splice, state.draft_, args)
+		} finally {
+			state.operationMethod = previousOperation
+		}
+	}
+
+	/**
+	 * ECMAScript ToIntegerOrInfinity for an argument that is already a number:
+	 * NaN and zeroes become 0, fractions truncate toward zero, and infinities
+	 * stay as they are.
+	 */
+	function toIntegerOrInfinity(value: number): number {
+		return value !== value || value === 0 ? 0 : Math.trunc(value)
+	}
+
+	/**
+	 * Whether replacing `deleteCount === inserted.length` elements at
+	 * `actualStart` with `inserted` would actually write a different value,
+	 * mirroring the proxy set trap's equality checks. `removed` holds the
+	 * current draft view of each replaced index, as returned by proxy reads.
+	 */
+	function spliceChangesValues(
+		state: ProxyArrayState,
+		actualStart: number,
+		inserted: any[],
+		removed: any[]
+	): boolean {
+		const source = latest(state)
+		for (let i = 0; i < inserted.length; i++) {
+			const value = inserted[i]
+			const current = removed[i]
+			// Same value (including NaN), except undefined over a hole: the
+			// set trap treats that as adding a property.
+			if (
+				is(value, current) &&
+				(value !== undefined || has(source, actualStart + i, state.type_))
+			) {
+				continue
+			}
+			// Once the draft is modified the set trap compares with === (plus
+			// the NaN case already covered above).
+			if (state.modified_ && value === current) continue
+			// Assigning a drafted element's base value back to its slot is
+			// ignored by the set trap while the draft is still unmodified.
+			if (
+				!state.modified_ &&
+				isDraft(current) &&
+				current[DRAFT_STATE].base_ === value
+			) {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+
+	/**
+	 * Handles splice().
+	 *
+	 * When the start and deleteCount arguments are already numbers, argument
+	 * coercion has no observable side effects, so the operation runs directly
+	 * on the internal copy (like push/unshift). That avoids reading and writing
+	 * every shifted element through the proxy traps, which eagerly drafts each
+	 * moved element — the dominant cost on large arrays. Any other argument
+	 * falls back to the native method on the proxy, preserving coercion
+	 * semantics.
+	 *
+	 * Only the removed items are drafted, as the proxy read path would. The
+	 * array is marked as fully reassigned so moved base references are drafted
+	 * lazily and patch generation behaves like shift/unshift.
+	 */
+	function handleSpliceOperation(state: ProxyArrayState, args: any[]) {
+		const numericArgs =
+			args.length === 0 ||
+			(typeof args[0] === "number" &&
+				(args.length < 2 || typeof args[1] === "number"))
+		if (!numericArgs) return spliceThroughProxy(state, args)
+
+		const length = latest(state).length
+		const relativeStart = args.length === 0 ? 0 : toIntegerOrInfinity(args[0])
+		const actualStart =
+			relativeStart < 0
+				? Math.max(length + relativeStart, 0)
+				: Math.min(relativeStart, length)
+
+		let deleteCount: number
+		let inserted: any[] = []
+		if (args.length === 0) {
+			deleteCount = 0
+		} else if (args.length === 1) {
+			deleteCount = length - actualStart
+		} else {
+			deleteCount = Math.min(
+				Math.max(toIntegerOrInfinity(args[1]), 0),
+				length - actualStart
+			)
+			inserted = args.slice(2)
+		}
+
+		if (deleteCount === 0 && inserted.length === 0) {
+			// No-op calls must not copy, so structural sharing is preserved
+			return []
+		}
+
+		// Reading through the draft returns drafts for draftable base elements
+		// and raw values for assigned/external ones, matching the removed array
+		// the native method builds from proxy reads.
+		const removed: any[] = []
+		for (let i = actualStart; i < actualStart + deleteCount; i++) {
+			removed.push(state.draft_[i])
+		}
+
+		// Replacing a range with the values already there is a no-op: the proxy
+		// set trap ignores writes of an equal value. Skip the copy and change
+		// bookkeeping so structural sharing is preserved, matching the behavior
+		// without the plugin.
+		if (
+			deleteCount === inserted.length &&
+			!spliceChangesValues(state, actualStart, inserted, removed)
+		) {
+			return removed
+		}
+
+		prepareCopy(state)
+		if (inserted.length > 0) {
+			state.copy_!.splice(actualStart, deleteCount, ...inserted)
+		} else {
+			state.copy_!.splice(actualStart, deleteCount)
+		}
+
+		markArrayChanged(state)
+		markAllIndicesReassigned(state)
+		if (inserted.length > 0) {
+			handleInsertedValues(state, actualStart, inserted)
+		}
+		return removed
+	}
+
+	/**
 	 * Creates an interceptor function for a specific array method.
 	 *
 	 * The interceptor wraps array method calls to:
@@ -335,15 +489,7 @@ export function enableArrayMethods() {
 		return function interceptedMethod(...args: any[]) {
 			const method = originalMethod
 			if (method === "splice") {
-				// Splice arguments can coerce or mutate the array. Let the native
-				// method read through the proxy without normalizing them twice.
-				const previousOperation = state.operationMethod
-				state.operationMethod = undefined
-				try {
-					return Reflect.apply(Array.prototype[method], state.draft_, args)
-				} finally {
-					state.operationMethod = previousOperation
-				}
+				return handleSpliceOperation(state, args)
 			}
 			if (method === "pop" || method === "shift") {
 				// Draft only the removed item before mutating the internal copy.
