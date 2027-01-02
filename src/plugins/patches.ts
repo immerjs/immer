@@ -8,6 +8,7 @@ import {
 	ProxyObjectState,
 	PatchPath,
 	get,
+	set,
 	each,
 	has,
 	getArchtype,
@@ -437,25 +438,38 @@ export function enablePatches() {
 	function deepClonePatchValue<T>(obj: T, strict: StrictMode): T
 	function deepClonePatchValue(obj: any, strict: StrictMode) {
 		if (!isDraftable(obj)) return obj
-		if (isArray(obj))
-			return obj.map(value => deepClonePatchValue(value, strict))
-		if (isMap(obj))
-			return new Map(
-				Array.from(obj.entries()).map(([k, v]) => [
-					k,
-					deepClonePatchValue(v, strict)
-				])
-			)
-		if (isSet(obj))
-			return new Set(
-				Array.from(obj).map(value => deepClonePatchValue(value, strict))
-			)
-		const cloned = shallowCopy(obj, strict)
-		each(cloned, (key, value) => {
-			if (isObjectish(value)) cloned[key] = deepClonePatchValue(value, strict)
-		})
-		if (has(obj, immerable)) cloned[immerable] = obj[immerable]
-		return cloned
+
+		// Keep the traversal off the call stack even when a single patch inserts a deep tree.
+		const pending: any[] = []
+		function clone(value: any) {
+			const copy = isArray(value)
+				? new Array(value.length)
+				: isMap(value)
+					? new Map()
+					: isSet(value)
+						? new Set()
+						: shallowCopy(value, strict)
+			pending.push(value, copy)
+			return copy
+		}
+
+		const result = clone(obj)
+		while (pending.length) {
+			const copy = pending.pop()
+			const source = pending.pop()
+			const type = getArchtype(copy)
+			if (type === ArchType.Object) {
+				each(copy, (key, value) => {
+					if (isDraftable(value)) copy[key] = clone(value)
+				})
+				if (has(source, immerable)) copy[immerable] = source[immerable]
+			} else {
+				source.forEach((value: any, key: any) => {
+					set(copy, key, isDraftable(value) ? clone(value) : value, type)
+				})
+			}
+		}
+		return result
 	}
 
 	function clonePatchValueIfNeeded<T>(obj: T): T {
